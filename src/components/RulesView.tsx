@@ -11,6 +11,7 @@ import {
   type RuleFilter,
   type Ruleset,
 } from "../rules";
+import { ZoneMatrix } from "./ZoneMatrix";
 
 const ACTIONS = ["pass", "block", "reject", "match"] as const;
 const SCOPE_GROUPS: { type: string; label: string }[] = [
@@ -25,6 +26,7 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<RuleFilter>(defaultFilter);
+  const [view, setView] = useState<"matrix" | "rules">("matrix");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -40,6 +42,7 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
 
   useEffect(() => {
     setFilter(defaultFilter);
+    setView("matrix");
     void load();
   }, [load]);
 
@@ -62,8 +65,57 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
     );
   }
 
+  const tabs = (
+    <div className="view-tabs" role="tablist">
+      <button role="tab" aria-selected={view === "matrix"} className={view === "matrix" ? "on" : ""} onClick={() => setView("matrix")}>
+        Zone matrix
+      </button>
+      <button role="tab" aria-selected={view === "rules"} className={view === "rules" ? "on" : ""} onClick={() => setView("rules")}>
+        Rules{ruleset ? ` (${ruleset.rules.length})` : ""}
+      </button>
+      <span className="spacer" />
+      <button className="secondary" onClick={load} disabled={loading}>
+        {loading ? "Refreshing…" : "Refresh"}
+      </button>
+    </div>
+  );
+
+  if (view === "matrix") {
+    return (
+      <section className="rules">
+        {tabs}
+        {error && <p className="error">{error}</p>}
+        {ruleset ? (
+          <ZoneMatrix
+            ruleset={ruleset}
+            onOpenCell={(cell, from, to) => {
+              setFilter({ ...defaultFilter, onlyKeys: { keys: cell.ruleKeys, label: `${from.label} → ${to.label}` } });
+              setView("rules");
+            }}
+          />
+        ) : (
+          <p className="muted">{loading ? "Loading rules…" : ""}</p>
+        )}
+      </section>
+    );
+  }
+
   return (
     <section className="rules">
+      {tabs}
+      {filter.onlyKeys && (
+        <div className="scope-banner">
+          Showing the {filter.onlyKeys.keys.length} rule{filter.onlyKeys.keys.length === 1 ? "" : "s"} that decide{" "}
+          <b>{filter.onlyKeys.label}</b>
+          {filter.onlyKeys.keys.length === 0 && ". No rule matches, so OPNsense's default block applies."}
+          <button className="link" onClick={() => setView("matrix")}>
+            Back to matrix
+          </button>
+          <button className="link" onClick={() => set("onlyKeys", undefined)}>
+            Show all rules
+          </button>
+        </div>
+      )}
       <div className="toolbar">
         <select
           aria-label="Interface or zone"
@@ -172,9 +224,6 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
             Clear filters
           </button>
         )}
-        <button className="secondary" onClick={load} disabled={loading}>
-          {loading ? "Refreshing…" : "Refresh"}
-        </button>
       </div>
       {error && <p className="error">{error}</p>}
 

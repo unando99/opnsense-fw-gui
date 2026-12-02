@@ -169,6 +169,8 @@ export interface RuleFilter {
   search: string;
   showAutomatic: boolean;
   showDisabled: boolean;
+  /** Limit to specific rules, e.g. the ones behind a zone matrix cell. */
+  onlyKeys?: { keys: string[]; label: string };
 }
 
 export const defaultFilter: RuleFilter = {
@@ -219,7 +221,9 @@ function searchText(rule: Rule): string {
 
 export function filterRules(rs: Ruleset, f: RuleFilter): Rule[] {
   const tokens = f.search.toLowerCase().split(/\s+/).filter(Boolean);
+  const only = f.onlyKeys ? new Set(f.onlyKeys.keys) : null;
   return rs.rules.filter((r) => {
+    if (only && !only.has(r.key)) return false;
     if (!f.showAutomatic && r.readOnly) return false;
     if (!f.showDisabled && !r.enabled) return false;
     if (!matchesScope(r, f.scope, rs.groups)) return false;
