@@ -47,7 +47,24 @@ export interface ApplyReport {
 /** `listNetworkSelectOptions`: `{ networks: {label, items: {value: label}}, aliases: {...} }`. */
 export type NetworkOptions = Record<string, { label?: string; items?: Record<string, string> }>;
 
+type ResourceKind = import("./resources").ResourceKind;
+
 export const api = {
+  resourceSearch: (id: string, resource: ResourceKind) =>
+    invoke<Record<string, unknown>[]>("resource_search", { id, resource }),
+  resourceGet: (id: string, resource: ResourceKind, uuid: string | null) =>
+    invoke<Record<string, unknown>>("resource_get", { id, resource, uuid }),
+  resourceSave: (id: string, resource: ResourceKind, uuid: string | null, fields: Record<string, unknown>) =>
+    invoke<string>("resource_save", { id, resource, uuid, fields }),
+  resourceDelete: (id: string, resource: ResourceKind, uuid: string) => invoke<void>("resource_delete", { id, resource, uuid }),
+  resourceToggle: (id: string, resource: ResourceKind, uuid: string, enabled: boolean) =>
+    invoke<void>("resource_toggle", { id, resource, uuid, enabled }),
+  resourceMove: (id: string, resource: ResourceKind, uuid: string, before: string) =>
+    invoke<void>("resource_move", { id, resource, uuid, before }),
+  resourceApply: (id: string, resource: ResourceKind) => invoke<void>("resource_apply", { id, resource }),
+  configCheckpoint: (id: string) => invoke<string | null>("config_checkpoint", { id }),
+  resourceRevert: (id: string, resource: ResourceKind, backup: string) =>
+    invoke<void>("resource_revert", { id, resource, backup }),
   applyChanges: (id: string, changes: import("./staging").Change[]) =>
     invoke<ApplyReport>("apply_changes", { id, changes }),
   undoApply: (id: string, backup: string) => invoke<void>("undo_apply", { id, backup }),

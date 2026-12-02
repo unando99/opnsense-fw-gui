@@ -386,3 +386,26 @@ td.self { background: repeating-linear-gradient(135deg, var(--hover) 0 4px, tran
 /* Keep descriptions readable and let long interface lists wrap */
 .grid td.descr { min-width: 240px; max-width: 420px; }
 .grid td.ifs { white-space: normal; min-width: 80px; max-width: 220px; }
+
+/* Section tabs: Rules, Aliases, Zones, NAT */
+.tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--border); margin: -4px 0 12px; }
+.tabs button {
+  position: relative; height: 34px; padding: 0 14px; border: none; background: transparent; color: var(--muted);
+  font-size: 13px; font-weight: 600; border-bottom: 2px solid transparent; margin-bottom: -1px; cursor: pointer;
+}
+.tabs button:hover { color: var(--text); }
+.tabs button.on { color: var(--accent); border-bottom-color: var(--accent); }
+.tab-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); margin-left: 6px; vertical-align: 2px; }
+.segmented button.on:not([class*="action-"]) { background: var(--accent); }
+
+/* Aliases, zones and NAT lists */
+.resource-card .blurb { margin: 0; padding: 8px 14px 0; font-size: 12px; color: var(--muted); }
+.grid td.strong { font-weight: 600; }
+.grid td.wrap { white-space: normal; max-width: 420px; word-break: break-word; }
+.ok-bar { background: color-mix(in srgb, var(--ok) 9%, var(--panel)); }
+.field textarea {
+  width: 100%; font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; resize: vertical;
+  border: 1px solid var(--border-strong); border-radius: var(--radius); padding: 6px 8px; background: var(--panel); color: var(--text);
+}
+.more summary { cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.more-body { display: flex; flex-direction: column; gap: 12px; padding-top: 12px; }

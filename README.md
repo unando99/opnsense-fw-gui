@@ -10,8 +10,18 @@ A cross-platform desktop app (macOS, Windows, Linux) for managing OPNsense firew
 | --- | --- | --- |
 | 1 | App foundation, multi-firewall manager, API-key onboarding, secure key storage, CI builds | Done |
 | 2 | Unifi-style zone matrix, plus a rules list with filtering by interface/zone, group, alias, action, protocol | Done |
-| 3 | Create, edit, delete, toggle and drag-and-drop reorder rules; staged changes with lockout warning and undo | In progress |
-| 4 | Aliases, interface groups (zones), NAT, signed installers | Planned |
+| 3 | Create, edit, delete, toggle and drag-and-drop reorder rules; staged changes with lockout warning and undo | Done |
+| 4 | Aliases, interface groups (zones), NAT (port forward, outbound, one-to-one), release installers | In progress (code signing still to do) |
+
+## Installing
+
+Each merge to `main` publishes a [release](../../releases/latest). On Fedora or other RPM systems:
+
+```sh
+sudo dnf install https://github.com/unando99/opnsense-fw-gui/releases/latest/download/opnsense-rules.x86_64.rpm
+```
+
+On Debian or Ubuntu, download `opnsense-rules_amd64.deb` from the release and run `sudo apt install ./opnsense-rules_amd64.deb`. The macOS and Windows installers aren't code-signed yet, so the OS will warn the first time you open them.
 
 ## How API keys are stored
 
@@ -29,7 +39,7 @@ Connections must use HTTPS. For firewalls that use OPNsense's default self-signe
 ## Creating an API key in OPNsense
 
 1. Go to **System › Access › Users** and add a user for this app (tick **Generate a scrambled password**).
-2. Under **Privileges**, add the **Firewall** privileges for rules, aliases, groups, NAT and categories. Avoid **All pages**.
+2. Under **Privileges**, add the **Firewall** privileges for rules, aliases, groups, NAT and categories, plus **Interfaces: Groups** and **System: Configuration: History** (for undo). Avoid **All pages**.
 3. Save, edit the user again and click **+** under **API keys**. OPNsense downloads `apikey.txt`.
 4. In the app, click **+** next to Firewalls, then **Load apikey.txt**.
 

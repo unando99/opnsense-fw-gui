@@ -218,7 +218,7 @@ pub type RuleFields = serde_json::Map<String, serde_json::Value>;
 
 /// OPNsense mutations return `{"result": "saved"|"failed"|"deleted", "validations": {...}}`
 /// or `{"status": "ok"|"error", "message": ...}`. Turn failures into readable errors.
-fn check_result(v: serde_json::Value, ok: &[&str]) -> Result<serde_json::Value, ApiError> {
+pub(crate) fn check_result(v: serde_json::Value, ok: &[&str]) -> Result<serde_json::Value, ApiError> {
     let outcome = v.get("result").or_else(|| v.get("status")).and_then(|r| r.as_str()).unwrap_or("");
     if ok.contains(&outcome) {
         return Ok(v);
@@ -244,7 +244,7 @@ fn check_result(v: serde_json::Value, ok: &[&str]) -> Result<serde_json::Value, 
     Err(ApiError::Rejected(msgs.join("; ")))
 }
 
-fn uuid_path(uuid: &str) -> Result<&str, ApiError> {
+pub(crate) fn uuid_path(uuid: &str) -> Result<&str, ApiError> {
     let ok = uuid.len() == 36 && uuid.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
     if ok { Ok(uuid) } else { Err(ApiError::Rejected(format!("invalid rule id {uuid}"))) }
 }

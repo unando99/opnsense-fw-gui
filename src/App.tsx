@@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
 import { api, errorMessage, type ConnectionReport, type Firewall } from "./api";
 import { FirewallDialog } from "./components/FirewallDialog";
 import { EditIcon, PlugIcon, PlusIcon, ShieldIcon, TrashIcon } from "./components/Icons";
+import { pendingKey, ResourceView, type PendingState } from "./components/ResourceView";
 import { RulesView } from "./components/RulesView";
+import type { ResourceKind } from "./resources";
 import "./App.css";
 
 type DialogState = { mode: "closed" } | { mode: "add" } | { mode: "edit"; firewall: Firewall };
@@ -104,6 +106,9 @@ function FirewallDetails({
   const [status, setStatus] = useState<"idle" | "testing" | "error">("idle");
   const [message, setMessage] = useState("");
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const [tab, setTab] = useState<Tab>("rules");
+  const [natKind, setNatKind] = useState<ResourceKind>("portForward");
+  const [pending, setPending] = useState<Record<string, PendingState | undefined>>({});
 
   async function test() {
     setStatus("testing");
@@ -174,7 +179,57 @@ function FirewallDetails({
         </div>
       </header>
       {status === "error" && <p className="banner error-banner">{message}</p>}
-      <RulesView firewall={firewall} />
+      <nav className="tabs" role="tablist">
+        {TABS.map((t) => {
+          const p = t.id !== "rules" && pending[TAB_PENDING[t.id]];
+          return (
+            <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? "on" : undefined} onClick={() => setTab(t.id)}>
+              {t.label}
+              {p && !p.applied && p.count > 0 && <i className="tab-dot" title="Changes not applied yet" />}
+            </button>
+          );
+        })}
+      </nav>
+      {tab === "rules" && <RulesView firewall={firewall} />}
+      {tab !== "rules" && (() => {
+        const kind: ResourceKind = tab === "aliases" ? "alias" : tab === "zones" ? "group" : natKind;
+        const key = pendingKey(kind);
+        return (
+          <div className="workspace">
+            <ResourceView
+              firewall={firewall}
+              kind={kind}
+              pending={pending[key]}
+              setPending={(p) => setPending((cur) => ({ ...cur, [key]: p }))}
+              headerExtra={
+                tab === "nat" && (
+                  <div className="segmented" role="tablist" aria-label="NAT type">
+                    {NAT_KINDS.map((n) => (
+                      <button key={n.kind} className={natKind === n.kind ? "on" : undefined} onClick={() => setNatKind(n.kind)}>
+                        {n.label}
+                      </button>
+                    ))}
+                  </div>
+                )
+              }
+            />
+          </div>
+        );
+      })()}
     </section>
   );
 }
+
+type Tab = "rules" | "aliases" | "zones" | "nat";
+const TABS: { id: Tab; label: string }[] = [
+  { id: "rules", label: "Rules" },
+  { id: "aliases", label: "Aliases" },
+  { id: "zones", label: "Zones" },
+  { id: "nat", label: "NAT" },
+];
+const NAT_KINDS: { kind: ResourceKind; label: string }[] = [
+  { kind: "portForward", label: "Port forward" },
+  { kind: "outbound", label: "Outbound" },
+  { kind: "oneToOne", label: "One-to-one" },
+];
+const TAB_PENDING: Record<Tab, string> = { rules: "", aliases: "alias", zones: "group", nat: "nat" };
