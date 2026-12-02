@@ -1,5 +1,6 @@
 mod changes;
 mod error;
+mod files;
 mod opnsense;
 mod resources;
 mod secrets;
@@ -234,6 +235,7 @@ fn remove_firewall(id: String, store: tauri::State<'_, StoreState>) -> AppResult
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let dir = app.path().app_config_dir()?;
             let store = Store::open(dir.join("firewalls.json"))?;
@@ -258,7 +260,9 @@ pub fn run() {
             resource_move,
             resource_apply,
             config_checkpoint,
-            resource_revert
+            resource_revert,
+            files::save_text_file,
+            files::open_text_file
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

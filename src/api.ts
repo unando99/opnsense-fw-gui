@@ -50,6 +50,9 @@ export type NetworkOptions = Record<string, { label?: string; items?: Record<str
 type ResourceKind = import("./resources").ResourceKind;
 
 export const api = {
+  saveTextFile: (defaultName: string, contents: string) =>
+    invoke<string | null>("save_text_file", { defaultName, contents }),
+  openTextFile: () => invoke<{ name: string; contents: string } | null>("open_text_file"),
   resourceSearch: (id: string, resource: ResourceKind) =>
     invoke<Record<string, unknown>[]>("resource_search", { id, resource }),
   resourceGet: (id: string, resource: ResourceKind, uuid: string | null) =>

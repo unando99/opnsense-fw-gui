@@ -28,6 +28,8 @@ import {
   type StagingContext,
 } from "../staging";
 import { CloseIcon, CopyIcon, EditIcon, GripIcon, PlusIcon, RefreshIcon, SearchIcon, TrashIcon } from "./Icons";
+import { applyImport, exportRulesCsv } from "../csvRules";
+import { ImportWizard } from "./ImportWizard";
 import { RuleEditor } from "./RuleEditor";
 import { ZoneMatrix } from "./ZoneMatrix";
 
@@ -59,6 +61,7 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
   const [undoState, setUndoState] = useState<"idle" | "confirm" | "running" | "done">("idle");
   const [drop, setDrop] = useState<DropTarget | null>(null);
   const [dragKey, setDragKey] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
   const tbodyRef = useRef<HTMLTableSectionElement>(null);
 
   const load = useCallback(async () => {
@@ -201,6 +204,23 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
+  };
+
+  const csvName = () => `${firewall.name.replace(/[^\w.-]+/g, "-")}-rules-${new Date().toISOString().slice(0, 10)}.csv`;
+  const exportCsv = async () => {
+    if (!working) return;
+    const csv = exportRulesCsv(working.rules);
+    try {
+      const path = await api.saveTextFile(csvName(), csv);
+      if (path) setNotice(`Saved ${working.rules.filter((r) => !r.readOnly).length} rules to ${path}`);
+    } catch (e) {
+      try {
+        await navigator.clipboard.writeText(csv);
+        setNotice("Couldn't save the file, so the CSV was copied to the clipboard instead.");
+      } catch {
+        setNotice(errorMessage(e));
+      }
+    }
   };
 
   const lockout = useMemo(
@@ -366,6 +386,12 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
               Clear filters
             </button>
           )}
+          <button className="btn small" onClick={exportCsv} disabled={!working} title="Save the rules as a CSV file">
+            Export
+          </button>
+          <button className="btn small" onClick={() => setImporting(true)} disabled={!draft} title="Compare a CSV with these rules">
+            Import
+          </button>
           <button className="btn primary small" onClick={() => openEditor({ mode: "add" })} disabled={!ruleset}>
             <PlusIcon /> Add rule
           </button>
@@ -524,6 +550,21 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
         />
       )}
 
+      {importing && draft && working && (
+        <ImportWizard
+          rules={draftRows(draft)}
+          currentCsv={exportRulesCsv(working.rules)}
+          interfaceName={(v) => ctx.interfaceLabels?.get(v) ?? v}
+          onCancel={() => setImporting(false)}
+          onStage={(plan, selected) => {
+            const before = draft.changes.length;
+            const next = applyImport(draft, plan, selected, ctx);
+            setDraft(next);
+            setImporting(false);
+            setNotice(`${next.changes.length - before} changes staged from the CSV. Review and apply when ready.`);
+          }}
+        />
+      )}
       {reviewing && draft && (
         <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="review-title">
           <div className="dialog">
