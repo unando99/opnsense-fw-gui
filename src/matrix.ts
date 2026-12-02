@@ -23,6 +23,8 @@ export interface Zone {
   /** Interfaces in this zone. Empty for the firewall pseudo-zone. */
   members: string[];
   kind: "group" | "interface" | "firewall";
+  /** The internet side (WAN): anything that isn't a local network ends up here. */
+  internet?: boolean;
 }
 
 /** "mixed" means member interfaces of a group zone get different results. */
@@ -46,11 +48,18 @@ export interface Cell {
 export function buildZones(interfaces: InterfaceOption[], groups: InterfaceGroup[]): Zone[] {
   const grouped = new Set(groups.flatMap((g) => g.members));
   const labelOf = (v: string) => interfaces.find((i) => i.value === v)?.label ?? v.toUpperCase();
+  const isWan = (v: string, label: string) => v === "wan" || /^wan\d*$/i.test(v) || /\bwan\b/i.test(label);
   const zones: Zone[] = [
     ...groups.map((g) => ({ id: g.name, label: labelOf(g.name), members: g.members, kind: "group" as const })),
     ...interfaces
       .filter((i) => i.type === "interface" && !grouped.has(i.value))
-      .map((i) => ({ id: i.value, label: i.label, members: [i.value], kind: "interface" as const })),
+      .map((i) => ({
+        id: i.value,
+        label: i.label,
+        members: [i.value],
+        kind: "interface" as const,
+        internet: isWan(i.value, i.label),
+      })),
   ];
   return zones;
 }
@@ -100,7 +109,13 @@ function addressMatch(
       some = true;
     }
   }
-  if (not) return all ? "none" : "some";
+  if (not) {
+    if (all) return "none";
+    // "Not private networks" style rules are how internet access is usually written:
+    // everything they exclude is local, so the internet side matches in full.
+    if (zone.internet && !values.some((v) => zone.members.includes(v))) return "all";
+    return "some";
+  }
   return all ? "all" : some ? "some" : "none";
 }
 
@@ -131,6 +146,9 @@ export function computeCell(
   for (const rule of rules) {
     const verdict = ACTION_VERDICT[rule.action];
     if (!verdict) continue; // "match" rules don't pass or block
+    // OPNsense's automatic rules (default deny, IPv6 ICMP, anti-lockout, ...) apply everywhere
+    // and would show up as exceptions in every cell, so the matrix shows your own rules only.
+    if (rule.readOnly) continue;
     const m = ruleMatch(rule, from, to, groups, knownIfs);
     if (m === "none") continue;
     if (m === "all") {

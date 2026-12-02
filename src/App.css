@@ -382,3 +382,7 @@ td.self { background: repeating-linear-gradient(135deg, var(--hover) 0 4px, tran
 .endpoint-fields legend { font-size: 12px; font-weight: 600; padding: 0 4px; }
 .check { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; cursor: pointer; }
 .checks { display: flex; flex-direction: column; gap: 8px; }
+
+/* Keep descriptions readable and let long interface lists wrap */
+.grid td.descr { min-width: 240px; max-width: 420px; }
+.grid td.ifs { white-space: normal; min-width: 80px; max-width: 220px; }

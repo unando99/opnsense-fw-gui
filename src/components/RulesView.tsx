@@ -615,7 +615,7 @@ function RuleRow({ rule, dragging, drop, onGrab, onEdit, onDuplicate, onToggle, 
         {rule.readOnly && <span className="tag">automatic</span>}
         {rule.log && <span className="tag">log</span>}
       </td>
-      <td>
+      <td className="ifs">
         {rule.interfaces.length ? (
           <>
             {rule.interfaceNot && <span className="not">not </span>}

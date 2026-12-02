@@ -89,6 +89,7 @@ export function ZoneMatrix({ ruleset, selected, onSelect }: Props) {
             "Each cell shows what happens to traffic from the row's zone to the column's zone, " +
             "decided by the first rule that covers all of it. Numbers count narrower rules checked first, " +
             "such as one port or host. Default means no rule matched, so OPNsense blocks it. " +
+            "OPNsense's automatic rules are left out. A rule to \"not\" an alias of private networks counts as full internet access. " +
             "Mixed means interfaces in a group get different results. Outbound-direction rules aren't included."
           }
         >

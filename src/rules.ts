@@ -126,7 +126,7 @@ export function normalizeRule(row: Record<string, unknown>, index: number): Rule
     action: str(row.action).toLowerCase() || "pass",
     quick: row.quick === undefined ? true : bool(row.quick),
     interfaces,
-    interfaceLabels: interfaces.map((v, i) => displayIfs[i] || v.toUpperCase()),
+    interfaceLabels: interfaces.map((v, i) => friendlyInterfaceLabel(v, displayIfs[i] || v.toUpperCase())),
     interfaceNot: bool(row.interfacenot),
     direction: str(row.direction) || "in",
     ipVersion: str(row.ipprotocol) || "inet",
@@ -144,6 +144,12 @@ interface RawInterfaceSection {
   items?: { value: string; label: string; type: InterfaceOption["type"] }[];
 }
 
+/** OPNsense shows built-in interfaces without a description as their uppercased name. */
+const BUILTIN_LABELS: Record<string, string> = { enc0: "IPsec", openvpn: "OpenVPN", wireguard: "WireGuard", lo0: "Loopback" };
+export function friendlyInterfaceLabel(value: string, label: string): string {
+  return BUILTIN_LABELS[value] && label.toUpperCase() === value.toUpperCase() ? BUILTIN_LABELS[value] : label;
+}
+
 export function normalizeRuleset(raw: {
   rules: Record<string, unknown>[];
   interfaces: Record<string, RawInterfaceSection>;
@@ -151,7 +157,9 @@ export function normalizeRuleset(raw: {
   categories: Record<string, unknown>[];
 }): Ruleset {
   const rules = raw.rules.map(normalizeRule);
-  const interfaces = ["floating", "groups", "interfaces", "any"].flatMap((k) => raw.interfaces?.[k]?.items ?? []);
+  const interfaces = ["floating", "groups", "interfaces", "any"]
+    .flatMap((k) => raw.interfaces?.[k]?.items ?? [])
+    .map((i) => ({ ...i, label: friendlyInterfaceLabel(i.value, i.label) }));
   const groups = raw.groups.map((g) => ({ name: str(g.ifname), members: list(g.members) })).filter((g) => g.name);
   const categories = Array.from(
     new Set([...raw.categories.map((c) => str(c.name)).filter(Boolean), ...rules.flatMap((r) => r.categories)]),

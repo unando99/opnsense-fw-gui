@@ -108,3 +108,27 @@ describe("lostFirewallAccess", () => {
     expect(lostFirewallAccess(rs, rs)).toEqual([]);
   });
 });
+
+describe("internet and automatic rules", () => {
+  it("counts 'not private networks' as full internet access, and ignores automatic rules", () => {
+    const set = normalizeRuleset({
+      rules: [
+        { action: "block", interface: "", legacy: true, quick: "0", description: "Default deny" },
+        { action: "pass", interface: "lan", legacy: true, destination_net: "(self)", destination_port: "443", description: "Anti-lockout" },
+        { uuid: U(1), action: "pass", interface: "opt2", protocol: "any", destination_net: "rfc1918", destination_not: "1",
+          alias_meta_destination_net: [{ value: "rfc1918", isAlias: true }] },
+      ],
+      interfaces: { interfaces: { items: [iface("lan", "LAN"), iface("opt2", "GUEST"), iface("wan", "WAN")] } },
+      groups: [],
+      categories: [],
+    });
+    const mx = buildMatrix(set);
+    const toWan = mx.cells.get(cellKey("opt2", "wan"))!;
+    expect(toWan.verdict).toBe("allow");
+    expect(toWan.exceptions).toEqual([]);
+    const toLan = mx.cells.get(cellKey("opt2", "lan"))!;
+    expect(toLan.verdict).toBe("block");
+    expect(toLan.isDefault).toBe(true);
+    expect(mx.cells.get(cellKey("lan", FIREWALL_ZONE))!.exceptions).toEqual([]);
+  });
+});
