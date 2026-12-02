@@ -501,7 +501,7 @@ td.self { background: repeating-linear-gradient(135deg, var(--hover) 0 4px, tran
 @media (max-width: 720px) { .zone-setup { grid-template-columns: 1fr; } }
 
 /* Theme switch at the bottom of the sidebar */
-.theme-switch { margin: auto 12px 12px; display: flex; padding: 2px; border-radius: 7px; background: var(--nav-hover); }
+.theme-switch { margin: 0 12px 12px; display: flex; padding: 2px; border-radius: 7px; background: var(--nav-hover); }
 .theme-switch button {
   flex: 1; height: 24px; border: none; border-radius: 5px; background: transparent; color: rgb(255 255 255 / 0.6);
   font-size: 11.5px; font-weight: 600; cursor: pointer;
@@ -562,3 +562,22 @@ td.self { background: repeating-linear-gradient(135deg, var(--hover) 0 4px, tran
 .wizard-head.drag-handle:active { cursor: grabbing; }
 .matrix-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 10px; font-size: 12px; }
 .matrix-filter .if-chip small { margin-left: 2px; opacity: 0.7; }
+
+/* ---------- backups ---------- */
+.row-actions.backup-actions { display: inline-flex; gap: 6px; align-items: center; opacity: 1; white-space: nowrap; }
+.grid td.nowrap { white-space: nowrap; }
+.config-diff { margin: 0; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; word-break: break-all; }
+.config-diff .add { color: var(--pass); background: rgb(22 163 74 / 0.08); display: inline; }
+.config-diff .del { color: var(--block); background: rgb(220 38 38 / 0.08); }
+.config-diff .meta { color: var(--muted); }
+.tag.route-tag { color: var(--match); border-color: color-mix(in srgb, var(--match) 45%, transparent); }
+.tag.sched-tag { color: var(--reject); border-color: color-mix(in srgb, var(--reject) 45%, transparent); }
+
+/* ---------- updates ---------- */
+.update-box { margin: auto 12px 8px; display: flex; flex-direction: column; gap: 6px; font-size: 11.5px; color: var(--nav-muted); }
+.update-box b { color: #fff; font-size: 12px; }
+.update-line { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.update-box .link { color: var(--nav-text); font-size: 11.5px; }
+.update-box .link:disabled { opacity: 0.6; }
+.update-notes { max-height: 60px; overflow: hidden; }
+.update-error { color: #f7a1a1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

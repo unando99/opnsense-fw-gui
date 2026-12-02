@@ -38,6 +38,10 @@ export interface Rule {
   source: Endpoint;
   destination: Endpoint;
   log: boolean;
+  /** Policy routing gateway, empty for the routing table's default. */
+  gateway: string;
+  /** Schedule name, empty when the rule is always active. */
+  schedule: string;
   categories: string[];
   categoryColors: string[];
   description: string;
@@ -138,6 +142,8 @@ export function normalizeRule(row: Record<string, unknown>, index: number): Rule
     source: endpoint(row, "source"),
     destination: endpoint(row, "destination"),
     log: bool(row.log),
+    gateway: str(row.gateway),
+    schedule: str(row.sched),
     ...categoriesOf(row),
     description: str(row.description ?? row.descr),
     raw: row,

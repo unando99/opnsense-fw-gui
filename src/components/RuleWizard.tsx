@@ -15,12 +15,16 @@ import {
   type WizardChoices,
 } from "../ruleWizard";
 import type { RuleFields } from "../staging";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { NO_OPTIONS, type RuleOptions } from "../ruleOptions";
 import { useDraggable } from "./useDraggable";
 import { CloseIcon } from "./Icons";
 
 interface Props {
   ruleset: Ruleset;
   networks: NetworkOptions | null;
+  options?: RuleOptions;
+  firewallUrl?: string;
   /** Interface the rules list is filtered to, used as the starting point. */
   initialOn: string;
   name: (v: string) => string;
@@ -103,7 +107,7 @@ function Choice(props: { on: boolean; label: string; sub?: string; tip: string; 
   );
 }
 
-export function RuleWizard({ ruleset, networks, initialOn, name, onCancel, onFinish, onAdvanced }: Props) {
+export function RuleWizard({ ruleset, networks, options = NO_OPTIONS, firewallUrl, initialOn, name, onCancel, onFinish, onAdvanced }: Props) {
   const drag = useDraggable();
   const zones = useMemo(
     () =>
@@ -522,6 +526,52 @@ export function RuleWizard({ ruleset, networks, initialOn, name, onCancel, onFin
                   </button>
                 </div>
               </div>
+              <div className="row">
+                {c.action === "pass" && (
+                  <label className="field grow">
+                    <span>
+                      Send through{" "}
+                      <Tip text="Policy routing. Pick a gateway, such as a VPN, to send this traffic out that way instead of the normal route. Leave it on Default unless you need this." />
+                    </span>
+                    <select value={c.gateway} onChange={(e) => set("gateway", e.target.value)}>
+                      <option value="">Default (routing table)</option>
+                      {options.gateways.map((g) => (
+                        <option key={g.value} value={g.value}>
+                          {g.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                <label className="field grow">
+                  <span>
+                    Active{" "}
+                    <Tip text="Pick a schedule to only apply this rule at certain times, such as blocking the kids' VLAN at night. Outside the schedule the rule is skipped." />
+                  </span>
+                  <select value={c.sched} onChange={(e) => set("sched", e.target.value)}>
+                    <option value="">Always</option>
+                    {options.schedules.map((g) => (
+                      <option key={g.value} value={g.value}>
+                        During {g.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              {c.action === "pass" && c.gateway && c.to.kind !== "internet" && c.to.kind !== "address" && (
+                <p className="hint warn-text">
+                  Traffic to your own networks also matches, so it would leave through {c.gateway} too. Going to “The internet”
+                  avoids that.
+                </p>
+              )}
+              {!options.schedules.length && firewallUrl && (
+                <p className="hint">
+                  No schedules on this firewall yet.{" "}
+                  <button type="button" className="link" onClick={() => void openUrl(`${firewallUrl}/firewall_schedule.php`)}>
+                    Create one in OPNsense
+                  </button>
+                </p>
+              )}
               <div className="checks">
                 <label className="check" data-tip="Record each match in the firewall log. Handy while testing a new rule.">
                   <input type="checkbox" checked={c.log} onChange={(e) => set("log", e.target.checked)} />

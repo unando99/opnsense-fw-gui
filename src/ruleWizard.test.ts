@@ -113,3 +113,14 @@ describe("grouped pickers", () => {
     });
   });
 });
+
+describe("routing and schedules", () => {
+  it("sets the gateway only on allow rules, and the schedule on any", () => {
+    const c = { ...defaultChoices("lan"), to: { kind: "internet" as const }, gateway: "Mullvad_GW", sched: "Nights" };
+    expect(buildRule(rs, c, "RFC1918").fields).toMatchObject({ gateway: "Mullvad_GW", sched: "Nights" });
+    expect(buildRule(rs, { ...c, action: "block" }, "RFC1918").fields).toMatchObject({ gateway: "", sched: "Nights" });
+    expect(summary(c, name)).toBe(
+      "Allow all IPv4 traffic from LAN to the internet, arriving on LAN, sent out through Mullvad_GW. Only during the Nights schedule.",
+    );
+  });
+});

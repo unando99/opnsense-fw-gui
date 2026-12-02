@@ -14,6 +14,10 @@ A cross-platform desktop app (macOS, Windows, Linux) for managing OPNsense firew
 - **Aliases, zones (interface groups) and NAT** (port forward, outbound, one-to-one).
 - **Zone setup wizard**: turns per-VLAN interfaces into zones and merges the rules they share, without changing what's allowed.
 - **CSV export and import**: export your rules (for example to have an LLM review them), then import a corrected file and confirm each change before it's staged.
+- **New rule wizard**: build a rule step by step (action, from, to, traffic), with a tooltip on every option.
+- **Policy routing and schedules**: send a rule's traffic through a chosen gateway (for example a VPN), or only apply it during a schedule.
+- **Config backups**: browse the firewall's configuration history, see what each save changed, download a copy, or restore an earlier version.
+- **Automatic updates**: the app checks GitHub releases on start and installs signed updates when you click Install.
 - **Several firewalls**, each with its own API key stored in the OS keychain.
 - Light, dark or follow-system theme.
 

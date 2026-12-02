@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import type { NetworkOptions } from "../api";
 import type { InterfaceOption } from "../rules";
 import { DEFAULT_FIELDS, type RuleFields } from "../staging";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { NO_OPTIONS, type RuleOptions } from "../ruleOptions";
 import { CloseIcon } from "./Icons";
 
 interface Props {
@@ -9,6 +11,10 @@ interface Props {
   initial: RuleFields;
   interfaces: InterfaceOption[];
   networks: NetworkOptions | null;
+  /** Gateways and schedules on the firewall. */
+  options?: RuleOptions;
+  /** For the link to OPNsense's schedule page. */
+  firewallUrl?: string;
   onCancel: () => void;
   onSave: (fields: RuleFields) => void;
 }
@@ -17,7 +23,7 @@ const PROTOCOLS = ["any", "TCP", "UDP", "TCP/UDP", "ICMP", "IPV6-ICMP", "ESP", "
 const ACTIONS = ["pass", "block", "reject"] as const;
 const PORT_PROTOCOLS = new Set(["TCP", "UDP", "TCP/UDP"]);
 
-export function RuleEditor({ title, initial, interfaces, networks, onCancel, onSave }: Props) {
+export function RuleEditor({ title, initial, interfaces, networks, options = NO_OPTIONS, firewallUrl, onCancel, onSave }: Props) {
   const [f, setF] = useState<RuleFields>({ ...DEFAULT_FIELDS, ...initial });
   const set = (k: string, v: string) => setF((cur) => ({ ...cur, [k]: v }));
   const selectedIfs = useMemo(() => new Set(f.interface.split(",").filter(Boolean)), [f.interface]);
@@ -178,6 +184,49 @@ export function RuleEditor({ title, initial, interfaces, networks, onCancel, onS
               </option>
             ))}
           </datalist>
+
+          <fieldset className="endpoint-fields">
+            <legend>Routing and schedule</legend>
+            <div className="row">
+              <label className="field grow" title="Policy routing: send matching traffic out through a specific gateway, such as a VPN, instead of the default route.">
+                <span>Gateway</span>
+                <select value={f.gateway} onChange={(e) => set("gateway", e.target.value)}>
+                  <option value="">Default (routing table)</option>
+                  {[...options.gateways, ...(f.gateway && !options.gateways.some((g) => g.value === f.gateway) ? [{ value: f.gateway, label: f.gateway }] : [])].map((g) => (
+                    <option key={g.value} value={g.value}>
+                      {g.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field grow" title="Only apply this rule during the times in a schedule. Outside them the rule is skipped.">
+                <span>Schedule</span>
+                <select value={f.sched} onChange={(e) => set("sched", e.target.value)}>
+                  <option value="">Always</option>
+                  {[...options.schedules, ...(f.sched && !options.schedules.some((g) => g.value === f.sched) ? [{ value: f.sched, label: f.sched }] : [])].map((g) => (
+                    <option key={g.value} value={g.value}>
+                      {g.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            {f.gateway && f.action === "pass" && (f.destination_net === "any" || f.destination_net === "") && f.destination_not !== "1" && (
+              <p className="hint warn-text">
+                Traffic to your own networks also matches, so it would leave through {f.gateway}. Put a rule allowing local
+                traffic above this one, or set the destination to everything except your private ranges.
+              </p>
+            )}
+            {f.gateway && f.action !== "pass" && <p className="hint">A gateway only matters on rules that allow traffic.</p>}
+            {firewallUrl && (
+              <p className="hint">
+                Schedules are created in OPNsense.{" "}
+                <button type="button" className="link" onClick={() => void openUrl(`${firewallUrl}/firewall_schedule.php`)}>
+                  Manage schedules
+                </button>
+              </p>
+            )}
+          </fieldset>
 
           <div className="checks">
             <label className="check">

@@ -98,6 +98,24 @@ impl Client {
         self.send(path, req).await
     }
 
+    /// GET `/api/<path>` and return the body as text, for file downloads.
+    pub async fn get_text(&self, path: &str) -> Result<String, ApiError> {
+        let resp = self
+            .http
+            .get(format!("{}/api/{path}", self.base))
+            .basic_auth(&self.creds.key, Some(&self.creds.secret))
+            .send()
+            .await
+            .map_err(classify_transport_error)?;
+        match resp.status().as_u16() {
+            200..=299 => resp.text().await.map_err(|e| ApiError::Decode(e.to_string())),
+            401 => Err(ApiError::Unauthorized),
+            403 => Err(ApiError::Forbidden(format!("/api/{path}"))),
+            404 => Err(ApiError::EndpointMissing(format!("/api/{path}"))),
+            code => Err(ApiError::Http { status: code, body: String::new() }),
+        }
+    }
+
     async fn send<T: DeserializeOwned>(&self, path: &str, req: reqwest::RequestBuilder) -> Result<T, ApiError> {
         let resp = req
             .basic_auth(&self.creds.key, Some(&self.creds.secret))
@@ -307,11 +325,51 @@ pub async fn latest_backup(client: &Client) -> Result<Option<String>, ApiError> 
         .map(str::to_string))
 }
 
+fn backup_name(backup: &str) -> Result<&str, ApiError> {
+    let ok = backup.starts_with("config-")
+        && backup.ends_with(".xml")
+        && backup.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    if ok { Ok(backup) } else { Err(ApiError::Rejected(format!("invalid backup name {backup}"))) }
+}
+
+/// The configuration history: `{items: [{id, time, time_iso, description, username, filesize}]}`, newest first.
+pub async fn list_backups(client: &Client) -> Result<serde_json::Value, ApiError> {
+    client.get("core/backup/backups/this", &[]).await
+}
+
+/// One history entry as config.xml text.
+pub async fn download_backup(client: &Client, backup: &str) -> Result<String, ApiError> {
+    client.get_text(&format!("core/backup/download/this/{}", backup_name(backup)?)).await
+}
+
+/// Unified diff from `older` to `newer`, one line per entry.
+pub async fn diff_backups(client: &Client, newer: &str, older: &str) -> Result<Vec<String>, ApiError> {
+    let path = format!("core/backup/diff/this/{}/{}", backup_name(newer)?, backup_name(older)?);
+    let v: serde_json::Value = client.get(&path, &[]).await?;
+    Ok(v.get("items")
+        .and_then(|i| i.as_array())
+        .map(|items| items.iter().filter_map(|l| l.as_str()).map(unescape_html).collect())
+        .unwrap_or_default())
+}
+
+/// The diff endpoint HTML-escapes each line.
+fn unescape_html(s: &str) -> String {
+    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#039;", "'").replace("&amp;", "&")
+}
+
+pub async fn delete_backup(client: &Client, backup: &str) -> Result<(), ApiError> {
+    let v = client.post(&format!("core/backup/deleteBackup/{}", backup_name(backup)?), &serde_json::json!({})).await?;
+    check_result(v, &["deleted"]).map(|_| ())
+}
+
+/// A blank rule with every field's choices, e.g. the gateways and schedules that can be picked.
+pub async fn rule_template(client: &Client) -> Result<serde_json::Value, ApiError> {
+    client.get("firewall/filter/getRule", &[]).await
+}
+
 /// Restores a configuration history entry and reloads the filter.
 pub async fn revert_to_backup(client: &Client, backup: &str) -> Result<(), ApiError> {
-    if !backup.starts_with("config-") || !backup.ends_with(".xml") || backup.contains('/') {
-        return Err(ApiError::Rejected(format!("invalid backup name {backup}")));
-    }
+    let backup = backup_name(backup)?;
     let v = client.post(&format!("core/backup/revertBackup/{backup}"), &serde_json::json!({})).await?;
     check_result(v, &["reverted"])?;
     apply_filter(client).await
@@ -325,6 +383,14 @@ pub async fn network_options(client: &Client) -> Result<serde_json::Value, ApiEr
 #[cfg(test)]
 mod tests {
     use super::normalize_url;
+
+    #[test]
+    fn checks_backup_names_and_unescapes_diffs() {
+        assert!(super::backup_name("config-1764640000.1234.xml").is_ok());
+        assert!(super::backup_name("config-../x.xml").is_err());
+        assert!(super::backup_name("other.xml").is_err());
+        assert_eq!(super::unescape_html("&lt;rule&gt; &amp;&quot;"), "<rule> &\"");
+    }
 
     #[test]
     fn adds_https_and_strips_path() {

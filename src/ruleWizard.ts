@@ -53,6 +53,10 @@ export interface WizardChoices {
   enabled: boolean;
   description: string;
   position: "top" | "bottom";
+  /** Policy routing gateway; "" uses the routing table. */
+  gateway: string;
+  /** Schedule name; "" means always. */
+  sched: string;
 }
 
 export const defaultChoices = (on: string): WizardChoices => ({
@@ -68,6 +72,8 @@ export const defaultChoices = (on: string): WizardChoices => ({
   enabled: true,
   description: "",
   position: "bottom",
+  gateway: "",
+  sched: "",
 });
 
 /** Aliases that hold only private ranges, usable for "not private" = internet. */
@@ -149,6 +155,8 @@ export function buildRule(
       destination_not: dst.not,
       destination_port: PORT_PROTOCOLS.has(protocol) ? port : "",
       log: c.log ? "1" : "0",
+      gateway: c.action === "pass" ? c.gateway : "",
+      sched: c.sched,
       description: c.description.trim() || suggestDescription(c, name),
     },
   };
@@ -189,7 +197,9 @@ export function summary(c: WizardChoices, name: (v: string) => string): string {
   const traffic = c.traffic === "all" ? "traffic" : trafficName(c);
   const ip = c.ipprotocol === "inet" ? "IPv4" : c.ipprotocol === "inet6" ? "IPv6" : "IPv4 and IPv6";
   const where = c.on ? `arriving on ${name(c.on)}` : "on any interface (floating)";
-  return `${verb} ${c.traffic === "all" ? "all " : ""}${ip} ${traffic} from ${endpointName(c.from, name)} to ${endpointName(c.to, name)}, ${where}.`;
+  const via = c.action === "pass" && c.gateway ? `, sent out through ${c.gateway}` : "";
+  const when = c.sched ? ` Only during the ${c.sched} schedule.` : "";
+  return `${verb} ${c.traffic === "all" ? "all " : ""}${ip} ${traffic} from ${endpointName(c.from, name)} to ${endpointName(c.to, name)}, ${where}${via}.${when}`;
 }
 
 /* ---------- grouped pickers ---------- */

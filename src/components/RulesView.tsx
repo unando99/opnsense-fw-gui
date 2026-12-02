@@ -35,6 +35,7 @@ import { ZoneWizard, type ZoneSetupResult } from "./ZoneWizard";
 import { suggestsZoneSetup, zoneCandidates, type SharedRule } from "../zoneSetup";
 import { RuleEditor } from "./RuleEditor";
 import { RuleWizard } from "./RuleWizard";
+import { NO_OPTIONS, parseRuleOptions, type RuleOptions } from "../ruleOptions";
 import { ZoneMatrix } from "./ZoneMatrix";
 
 type EditorState = { mode: "add"; initial?: RuleFields } | { mode: "edit" | "duplicate"; key: string };
@@ -57,6 +58,7 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [networks, setNetworks] = useState<NetworkOptions | null>(null);
+  const [ruleOptions, setRuleOptions] = useState<RuleOptions | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [reviewing, setReviewing] = useState(false);
   const [applying, setApplying] = useState(false);
@@ -134,6 +136,7 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
     setSelectedCell(null);
     setLastApply(null);
     setNetworks(null);
+    setRuleOptions(null);
     void load();
   }, [load]);
 
@@ -174,13 +177,17 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
 
   const openEditor = (state: EditorState) => {
     setEditor(state);
-    if (!networks) {
-      api.networkOptions(firewall.id).then(setNetworks, () => setNetworks({}));
-    }
+    loadNetworks();
   };
 
   const loadNetworks = () => {
     if (!networks) api.networkOptions(firewall.id).then(setNetworks, () => setNetworks({}));
+    if (!ruleOptions) {
+      api.ruleTemplate(firewall.id).then(
+        (t) => setRuleOptions(parseRuleOptions(t)),
+        () => setRuleOptions(NO_OPTIONS),
+      );
+    }
   };
 
   const ifName = (v: string) => ctx.interfaceLabels?.get(v) ?? ctx.labels.get(v) ?? v;
@@ -728,6 +735,8 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
           initial={editorInitial()}
           interfaces={ruleset.interfaces}
           networks={networks}
+          options={ruleOptions ?? NO_OPTIONS}
+          firewallUrl={firewall.url}
           onCancel={() => setEditor(null)}
           onSave={saveEditor}
         />
@@ -737,6 +746,8 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
         <RuleWizard
           ruleset={ruleset}
           networks={networks}
+          options={ruleOptions ?? NO_OPTIONS}
+          firewallUrl={firewall.url}
           initialOn={filter.scope.startsWith("__") ? "" : filter.scope}
           name={ifName}
           onCancel={() => setRuleWizard(false)}
@@ -865,6 +876,16 @@ function RuleRow({ rule, dragging, drop, onGrab, onEdit, onDuplicate, onToggle, 
         {!rule.enabled && !pending.includes("toggled") && <span className="tag">disabled</span>}
         {rule.readOnly && <span className="tag">automatic</span>}
         {rule.log && <span className="tag">log</span>}
+        {rule.gateway && (
+          <span className="tag route-tag" title={`Policy routing: matching traffic leaves through the ${rule.gateway} gateway`}>
+            via {rule.gateway}
+          </span>
+        )}
+        {rule.schedule && (
+          <span className="tag sched-tag" title={`Only active during the ${rule.schedule} schedule`}>
+            ⏱ {rule.schedule}
+          </span>
+        )}
       </td>
       <td className="ifs">
         {rule.interfaces.length ? (
