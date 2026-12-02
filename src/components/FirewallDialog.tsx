@@ -122,7 +122,7 @@ export function FirewallDialog({ existing, onClose, onSaved }: Props) {
               autoComplete="off"
             />
           </label>
-          <button type="button" className="secondary" onClick={() => fileInput.current?.click()}>
+          <button type="button" className="btn" onClick={() => fileInput.current?.click()}>
             Load apikey.txt
           </button>
           <input
@@ -139,7 +139,7 @@ export function FirewallDialog({ existing, onClose, onSaved }: Props) {
         </fieldset>
 
         <div className="test-row">
-          <button type="button" className="secondary" onClick={runTest} disabled={test.status === "running"}>
+          <button type="button" className="btn" onClick={runTest} disabled={test.status === "running"}>
             {test.status === "running" ? "Testing…" : "Test connection"}
           </button>
           {test.status === "ok" && (
@@ -153,10 +153,10 @@ export function FirewallDialog({ existing, onClose, onSaved }: Props) {
         {error && <p className="error">{error}</p>}
 
         <div className="actions">
-          <button type="button" className="secondary" onClick={onClose}>
+          <button type="button" className="btn" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" disabled={saving}>
+          <button type="submit" className="btn primary" disabled={saving}>
             {saving ? "Saving…" : "Save"}
           </button>
         </div>
