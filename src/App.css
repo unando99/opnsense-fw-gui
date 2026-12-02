@@ -1,0 +1,118 @@
+:root {
+  --bg: #f6f7f9;
+  --panel: #ffffff;
+  --border: #d9dde3;
+  --text: #1c2330;
+  --muted: #677285;
+  --accent: #d94f00;
+  --accent-text: #ffffff;
+  --hover: #eef1f5;
+  --ok: #1f7a3a;
+  --error: #b42318;
+  --warning-bg: #fff6e0;
+  --warning-text: #7a4b00;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 14px;
+  color: var(--text);
+  background: var(--bg);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14171c;
+    --panel: #1c2027;
+    --border: #2f3540;
+    --text: #e6e9ee;
+    --muted: #98a2b3;
+    --accent: #ff7a2e;
+    --accent-text: #14171c;
+    --hover: #252a33;
+    --ok: #5fd08a;
+    --error: #ff8a80;
+    --warning-bg: #3a2e14;
+    --warning-text: #f5c66b;
+  }
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+h1, h2 { margin: 0; }
+h1 { font-size: 15px; }
+h2 { font-size: 18px; }
+
+button {
+  font: inherit;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+  border-radius: 6px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+button:disabled { opacity: 0.6; cursor: default; }
+button.secondary { background: transparent; color: var(--text); border-color: var(--border); }
+button.secondary:hover:not(:disabled) { background: var(--hover); }
+button.danger { background: var(--error); border-color: var(--error); color: #fff; }
+
+input:not([type="checkbox"]) {
+  font: inherit;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.layout { display: grid; grid-template-columns: 260px 1fr; height: 100vh; }
+
+.sidebar { background: var(--panel); border-right: 1px solid var(--border); overflow-y: auto; }
+.sidebar-header { display: flex; align-items: center; justify-content: space-between; padding: 14px 14px 10px; }
+.sidebar-header button { padding: 2px 10px; font-size: 16px; }
+.sidebar ul { list-style: none; margin: 0; padding: 0 8px; }
+.fw {
+  display: flex; flex-direction: column; align-items: flex-start; width: 100%;
+  background: transparent; border: 1px solid transparent; color: var(--text); text-align: left; margin-bottom: 2px;
+}
+.fw:hover { background: var(--hover); }
+.fw.active { background: var(--hover); border-color: var(--border); }
+.fw-name { font-weight: 600; }
+.fw-url { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+
+main { overflow-y: auto; padding: 20px 24px; }
+.empty { max-width: 420px; margin: 15vh auto; text-align: center; }
+.empty p { color: var(--muted); }
+
+.details header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.placeholder {
+  margin-top: 24px; padding: 40px; border: 1px dashed var(--border); border-radius: 8px;
+  text-align: center; color: var(--muted);
+}
+
+.muted { color: var(--muted); }
+.ok { color: var(--ok); }
+.error { color: var(--error); }
+.warning { background: var(--warning-bg); color: var(--warning-text); padding: 8px 10px; border-radius: 6px; }
+
+.overlay {
+  position: fixed; inset: 0; background: rgb(0 0 0 / 0.45);
+  display: flex; align-items: center; justify-content: center; padding: 16px;
+}
+.dialog {
+  background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+  width: min(560px, 100%); max-height: 100%; overflow-y: auto; padding: 20px;
+  display: flex; flex-direction: column; gap: 12px;
+}
+.dialog label { display: flex; flex-direction: column; gap: 4px; font-weight: 500; }
+.dialog label.checkbox { flex-direction: row; align-items: center; gap: 8px; }
+.dialog fieldset {
+  border: 1px solid var(--border); border-radius: 8px; padding: 12px;
+  display: flex; flex-direction: column; gap: 10px; margin: 0;
+}
+.dialog fieldset > button { align-self: flex-start; }
+.test-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+
+.help summary { cursor: pointer; color: var(--accent); }
+.help ol { padding-left: 20px; margin: 8px 0; line-height: 1.5; }
+.help code { background: var(--hover); padding: 1px 4px; border-radius: 4px; }

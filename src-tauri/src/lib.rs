@@ -1,0 +1,122 @@
+mod error;
+mod opnsense;
+mod secrets;
+mod store;
+
+use error::{AppError, AppResult};
+use opnsense::{Client, ConnectionReport};
+use secrets::ApiCredentials;
+use serde::Deserialize;
+use std::sync::Mutex;
+use store::{Firewall, Store};
+use tauri::Manager;
+
+type StoreState = Mutex<Store>;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FirewallInput {
+    /// Present when editing an existing firewall.
+    id: Option<String>,
+    name: String,
+    url: String,
+    #[serde(default)]
+    allow_insecure_tls: bool,
+    /// Optional when editing: omit both to keep the stored key.
+    api_key: Option<String>,
+    api_secret: Option<String>,
+}
+
+fn credentials_from(key: Option<String>, secret: Option<String>) -> AppResult<Option<ApiCredentials>> {
+    let key = key.map(|k| k.trim().to_string()).filter(|k| !k.is_empty());
+    let secret = secret.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    match (key, secret) {
+        (Some(key), Some(secret)) => Ok(Some(ApiCredentials { key, secret })),
+        (None, None) => Ok(None),
+        _ => Err(AppError::Validation("Enter both the API key and the API secret.".into())),
+    }
+}
+
+#[tauri::command]
+fn list_firewalls(store: tauri::State<'_, StoreState>) -> Vec<Firewall> {
+    store.lock().unwrap().list()
+}
+
+/// Tests credentials before they are saved, so the add dialog can give feedback.
+#[tauri::command]
+async fn test_new_connection(
+    url: String,
+    allow_insecure_tls: bool,
+    api_key: Option<String>,
+    api_secret: Option<String>,
+) -> AppResult<ConnectionReport> {
+    let url = opnsense::normalize_url(&url).map_err(AppError::Validation)?;
+    let creds = credentials_from(api_key, api_secret)?
+        .ok_or_else(|| AppError::Validation("Enter the API key and secret to test the connection.".into()))?;
+    let client = Client::new(&url, allow_insecure_tls, creds)?;
+    Ok(opnsense::test_connection(&client).await?)
+}
+
+#[tauri::command]
+async fn test_firewall(id: String, store: tauri::State<'_, StoreState>) -> AppResult<ConnectionReport> {
+    let fw = store.lock().unwrap().get(&id)?;
+    let client = Client::for_firewall(&fw, secrets::load(&fw.id)?)?;
+    Ok(opnsense::test_connection(&client).await?)
+}
+
+#[tauri::command]
+fn save_firewall(input: FirewallInput, store: tauri::State<'_, StoreState>) -> AppResult<Firewall> {
+    let name = input.name.trim().to_string();
+    if name.is_empty() {
+        return Err(AppError::Validation("Give the firewall a name.".into()));
+    }
+    let url = opnsense::normalize_url(&input.url).map_err(AppError::Validation)?;
+    let creds = credentials_from(input.api_key, input.api_secret)?;
+
+    let mut store = store.lock().unwrap();
+    let id = match &input.id {
+        Some(id) => store.get(id)?.id,
+        None => {
+            if creds.is_none() {
+                return Err(AppError::Validation("Enter the API key and secret.".into()));
+            }
+            uuid::Uuid::new_v4().to_string()
+        }
+    };
+    // Write the secret first so a profile never exists without its key.
+    if let Some(creds) = &creds {
+        secrets::save(&id, creds)?;
+    }
+    let fw = Firewall { id, name, url, allow_insecure_tls: input.allow_insecure_tls };
+    store.upsert(fw.clone())?;
+    Ok(fw)
+}
+
+#[tauri::command]
+fn remove_firewall(id: String, store: tauri::State<'_, StoreState>) -> AppResult<()> {
+    let mut store = store.lock().unwrap();
+    store.get(&id)?;
+    secrets::delete(&id)?;
+    store.remove(&id)
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            let dir = app.path().app_config_dir()?;
+            let store = Store::open(dir.join("firewalls.json"))?;
+            app.manage::<StoreState>(Mutex::new(store));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            list_firewalls,
+            test_new_connection,
+            test_firewall,
+            save_firewall,
+            remove_firewall
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}

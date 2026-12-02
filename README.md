@@ -1,0 +1,57 @@
+# OPNsense Rules
+
+A cross-platform desktop app (macOS, Windows, Linux) for managing OPNsense firewall rules through the OPNsense REST API.
+
+> Requires the latest OPNsense release. Older releases don't expose every firewall feature through the API.
+
+## Status
+
+| Step | Scope | State |
+| --- | --- | --- |
+| 1 | App foundation, multi-firewall manager, API-key onboarding, secure key storage, CI builds | In progress |
+| 2 | Rules grid with filtering by interface/zone, group, alias, action, protocol | Planned |
+| 3 | Create, edit, delete, toggle and drag-and-drop reorder rules, applied with automatic rollback | Planned |
+| 4 | Aliases, interface groups (zones), NAT, signed installers | Planned |
+
+## How API keys are stored
+
+API keys and secrets are stored only in the operating system's secure credential store:
+
+- macOS: Keychain
+- Windows: Credential Manager
+- Linux: Secret Service (GNOME Keyring, KWallet, or another compatible service)
+
+They are never written to the settings file, the repository, or logs, and the UI never reads them back.
+The settings file (`firewalls.json` in the app's config directory) holds only each firewall's name, address and TLS setting.
+
+Connections must use HTTPS. For firewalls that use OPNsense's default self-signed certificate, the per-firewall "Allow self-signed certificate" option turns off certificate verification.
+
+## Creating an API key in OPNsense
+
+1. Go to **System › Access › Users** and add a user for this app (tick **Generate a scrambled password**).
+2. Under **Privileges**, add the **Firewall** privileges for rules, aliases, groups, NAT and categories. Avoid **All pages**.
+3. Save, edit the user again and click **+** under **API keys**. OPNsense downloads `apikey.txt`.
+4. In the app, click **+** next to Firewalls, then **Load apikey.txt**.
+
+The app shows the same steps when you add a firewall.
+
+## Development
+
+Prerequisites: Node.js 22+, Rust (stable), and the [Tauri system dependencies](https://tauri.app/start/prerequisites/) for your OS.
+
+```sh
+npm install
+npm run tauri dev     # run the app with hot reload
+npm run tauri build   # build installers into src-tauri/target/release/bundle
+cd src-tauri && cargo test
+```
+
+Code layout:
+
+- `src/` - React + TypeScript UI
+- `src-tauri/src/opnsense.rs` - OPNsense API client
+- `src-tauri/src/secrets.rs` - OS keychain storage
+- `src-tauri/src/store.rs` - non-secret firewall profiles
+- `src-tauri/src/lib.rs` - commands exposed to the UI
+
+CI builds installers for all three platforms on every pull request (see the Actions tab, under artifacts). They are unsigned for now.
