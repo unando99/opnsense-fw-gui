@@ -33,6 +33,8 @@ export const EDITABLE_FIELDS = [
   "destination_not",
   "destination_port",
   "log",
+  "gateway",
+  "sched",
   "description",
 ] as const;
 
@@ -52,6 +54,8 @@ export const DEFAULT_FIELDS: RuleFields = {
   destination_not: "0",
   destination_port: "",
   log: "0",
+  gateway: "",
+  sched: "",
   description: "",
 };
 

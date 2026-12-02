@@ -2,6 +2,7 @@ mod changes;
 mod error;
 mod files;
 mod opnsense;
+mod release;
 mod resources;
 mod secrets;
 mod store;
@@ -195,6 +196,49 @@ async fn resource_revert(
     Ok(resources::apply(&client, resource).await?)
 }
 
+/// Gateways, schedules and other choices for rule fields.
+#[tauri::command]
+async fn rule_template(id: String, store: tauri::State<'_, StoreState>) -> AppResult<serde_json::Value> {
+    let client = client_for(&id, &store)?;
+    Ok(opnsense::rule_template(&client).await?)
+}
+
+#[tauri::command]
+async fn backup_list(id: String, store: tauri::State<'_, StoreState>) -> AppResult<serde_json::Value> {
+    let client = client_for(&id, &store)?;
+    Ok(opnsense::list_backups(&client).await?)
+}
+
+#[tauri::command]
+async fn backup_download(id: String, backup: String, store: tauri::State<'_, StoreState>) -> AppResult<String> {
+    let client = client_for(&id, &store)?;
+    Ok(opnsense::download_backup(&client, &backup).await?)
+}
+
+#[tauri::command]
+async fn backup_diff(
+    id: String,
+    newer: String,
+    older: String,
+    store: tauri::State<'_, StoreState>,
+) -> AppResult<Vec<String>> {
+    let client = client_for(&id, &store)?;
+    Ok(opnsense::diff_backups(&client, &newer, &older).await?)
+}
+
+#[tauri::command]
+async fn backup_delete(id: String, backup: String, store: tauri::State<'_, StoreState>) -> AppResult<()> {
+    let client = client_for(&id, &store)?;
+    Ok(opnsense::delete_backup(&client, &backup).await?)
+}
+
+/// Restores a configuration history entry and reloads the firewall rules.
+#[tauri::command]
+async fn backup_restore(id: String, backup: String, store: tauri::State<'_, StoreState>) -> AppResult<()> {
+    let client = client_for(&id, &store)?;
+    Ok(opnsense::revert_to_backup(&client, &backup).await?)
+}
+
 #[tauri::command]
 fn save_firewall(input: FirewallInput, store: tauri::State<'_, StoreState>) -> AppResult<Firewall> {
     let name = input.name.trim().to_string();
@@ -236,6 +280,8 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .setup(|app| {
             let dir = app.path().app_config_dir()?;
             let store = Store::open(dir.join("firewalls.json"))?;
@@ -261,8 +307,15 @@ pub fn run() {
             resource_apply,
             config_checkpoint,
             resource_revert,
+            rule_template,
+            backup_list,
+            backup_download,
+            backup_diff,
+            backup_delete,
+            backup_restore,
             files::save_text_file,
-            files::open_text_file
+            files::open_text_file,
+            release::latest_release
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

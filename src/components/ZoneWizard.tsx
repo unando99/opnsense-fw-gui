@@ -8,6 +8,7 @@ import {
   type SharedRule,
   type ZonePlan,
 } from "../zoneSetup";
+import { useDraggable } from "./useDraggable";
 import { CloseIcon, PlusIcon, TrashIcon } from "./Icons";
 
 export interface ZoneSetupResult {
@@ -27,6 +28,7 @@ interface Props {
 type Step = "zones" | "rules" | "confirm";
 
 export function ZoneWizard({ ruleset, busy, error, onCancel, onFinish }: Props) {
+  const drag = useDraggable();
   const candidates = useMemo(() => zoneCandidates(ruleset), [ruleset]);
   const existing = useMemo(
     () => [...ruleset.groups.map((g) => g.name), ...ruleset.interfaces.map((i) => i.label), ...ruleset.interfaces.map((i) => i.value)],
@@ -79,8 +81,8 @@ export function ZoneWizard({ ruleset, busy, error, onCancel, onFinish }: Props) 
 
   return (
     <div className="overlay" role="dialog" aria-modal="true" aria-label="Set up zones">
-      <div className="dialog wizard">
-        <header className="wizard-head">
+      <div className="dialog wizard" style={drag.style}>
+        <header className="wizard-head drag-handle" {...drag.handleProps}>
           <div>
             <h3>Set up zones</h3>
             <ol className="steps">

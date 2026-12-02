@@ -40,6 +40,16 @@ export interface RawRuleset {
   interfaceInfo?: Record<string, unknown>[];
 }
 
+/** One entry of the firewall's configuration history. */
+export interface Backup {
+  id: string;
+  time: string;
+  time_iso?: string;
+  description: string;
+  username: string;
+  filesize: number;
+}
+
 export interface ApplyReport {
   backup: string | null;
   applied: number;
@@ -74,6 +84,13 @@ export const api = {
     invoke<ApplyReport>("apply_changes", { id, changes }),
   undoApply: (id: string, backup: string) => invoke<void>("undo_apply", { id, backup }),
   networkOptions: (id: string) => invoke<NetworkOptions>("network_options", { id }),
+  latestRelease: () => invoke<{ version: string; url: string }>("latest_release"),
+  ruleTemplate: (id: string) => invoke<Record<string, unknown>>("rule_template", { id }),
+  backupList: (id: string) => invoke<{ items?: Backup[] }>("backup_list", { id }),
+  backupDownload: (id: string, backup: string) => invoke<string>("backup_download", { id, backup }),
+  backupDiff: (id: string, newer: string, older: string) => invoke<string[]>("backup_diff", { id, newer, older }),
+  backupDelete: (id: string, backup: string) => invoke<void>("backup_delete", { id, backup }),
+  backupRestore: (id: string, backup: string) => invoke<void>("backup_restore", { id, backup }),
   loadRuleset: (id: string) => invoke<RawRuleset>("load_ruleset", { id }),
   listFirewalls: () => invoke<Firewall[]>("list_firewalls"),
   saveFirewall: (input: FirewallInput) => invoke<Firewall>("save_firewall", { input }),

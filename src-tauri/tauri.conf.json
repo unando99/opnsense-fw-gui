@@ -51,6 +51,15 @@
       }
     },
     "license": "MIT",
-    "licenseFile": "../LICENSE"
+    "licenseFile": "../LICENSE",
+    "createUpdaterArtifacts": false
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEVFRTRBNUVGRjUxQUM0ODMKUldTRHhCcjE3NlhrN3ZCbzljK1ZNRldsbDhwRU1jRFBHQjlJYWJQcGRuWmM2c1NqYVRnUWdIa2YK",
+      "endpoints": [
+        "https://github.com/unando99/opnsense-fw-gui/releases/latest/download/latest.json"
+      ]
+    }
   }
 }

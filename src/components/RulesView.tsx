@@ -20,6 +20,7 @@ import {
   draftRuleset,
   emptyDraft,
   fieldsOf,
+  groupKey,
   moveRule,
   toggleRule,
   updateRule,
@@ -27,15 +28,17 @@ import {
   type RuleFields,
   type StagingContext,
 } from "../staging";
-import { CloseIcon, CopyIcon, EditIcon, GripIcon, PlusIcon, RefreshIcon, SearchIcon, TrashIcon } from "./Icons";
+import { ChevronIcon, CloseIcon, CopyIcon, EditIcon, GripIcon, PlusIcon, RefreshIcon, SearchIcon, TrashIcon, WandIcon } from "./Icons";
 import { applyImport, exportRulesCsv } from "../csvRules";
 import { ImportWizard } from "./ImportWizard";
 import { ZoneWizard, type ZoneSetupResult } from "./ZoneWizard";
 import { suggestsZoneSetup, zoneCandidates, type SharedRule } from "../zoneSetup";
 import { RuleEditor } from "./RuleEditor";
+import { RuleWizard } from "./RuleWizard";
+import { NO_OPTIONS, parseRuleOptions, type RuleOptions } from "../ruleOptions";
 import { ZoneMatrix } from "./ZoneMatrix";
 
-type EditorState = { mode: "add" } | { mode: "edit" | "duplicate"; key: string };
+type EditorState = { mode: "add"; initial?: RuleFields } | { mode: "edit" | "duplicate"; key: string };
 type DropTarget = { key: string; after: boolean; ok: boolean; reason?: string };
 
 const ACTIONS = ["pass", "block", "reject", "match"] as const;
@@ -55,6 +58,7 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [networks, setNetworks] = useState<NetworkOptions | null>(null);
+  const [ruleOptions, setRuleOptions] = useState<RuleOptions | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [reviewing, setReviewing] = useState(false);
   const [applying, setApplying] = useState(false);
@@ -64,6 +68,41 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
   const [drop, setDrop] = useState<DropTarget | null>(null);
   const [dragKey, setDragKey] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
+  const [ruleWizard, setRuleWizard] = useState(false);
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem("collapsed-sections") ?? "{}");
+    } catch {
+      return {};
+    }
+  });
+  const toggleSection = (id: string) =>
+    setCollapsed((cur) => {
+      const next = { ...cur, [id]: !cur[id] };
+      try {
+        localStorage.setItem("collapsed-sections", JSON.stringify(next));
+      } catch {
+        /* remembered for this session only */
+      }
+      return next;
+    });
+  const matrixOff = !!collapsed.matrixOff;
+  /** Clicking the title bar collapses the card, unless the click was on one of its controls. */
+  const headClick = (id: string) => (e: React.MouseEvent) => {
+    if ((e.target as HTMLElement).closest("button, input, select, label, a")) return;
+    toggleSection(id);
+  };
+  const collapseButton = (id: string, name: string) => (
+    <button
+      className={`icon-btn collapse-btn${collapsed[id] ? " is-collapsed" : ""}`}
+      onClick={() => toggleSection(id)}
+      aria-expanded={!collapsed[id]}
+      aria-label={collapsed[id] ? `Expand ${name}` : `Collapse ${name}`}
+      title={collapsed[id] ? `Expand ${name}` : `Collapse ${name}`}
+    >
+      <ChevronIcon />
+    </button>
+  );
   const [zoneWizard, setZoneWizard] = useState(false);
   const [zoneBusy, setZoneBusy] = useState(false);
   const [zoneError, setZoneError] = useState<string | null>(null);
@@ -97,6 +136,7 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
     setSelectedCell(null);
     setLastApply(null);
     setNetworks(null);
+    setRuleOptions(null);
     void load();
   }, [load]);
 
@@ -137,9 +177,37 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
 
   const openEditor = (state: EditorState) => {
     setEditor(state);
-    if (!networks) {
-      api.networkOptions(firewall.id).then(setNetworks, () => setNetworks({}));
+    loadNetworks();
+  };
+
+  const loadNetworks = () => {
+    if (!networks) api.networkOptions(firewall.id).then(setNetworks, () => setNetworks({}));
+    if (!ruleOptions) {
+      api.ruleTemplate(firewall.id).then(
+        (t) => setRuleOptions(parseRuleOptions(t)),
+        () => setRuleOptions(NO_OPTIONS),
+      );
     }
+  };
+
+  const ifName = (v: string) => ctx.interfaceLabels?.get(v) ?? ctx.labels.get(v) ?? v;
+
+  const stageWizardRule = (fields: RuleFields, position: "top" | "bottom") => {
+    if (!draft) return;
+    const key = `new-${draft.nextId}`;
+    let next = addRule(draft, fields, ctx);
+    if (position === "top") {
+      const row = next.rows.find((r) => r.key === key);
+      const section = row && groupKey(row, ctx.groupNames);
+      const first = next.rows.find((r) => !r.readOnly && r.key !== key && groupKey(r, ctx.groupNames) === section);
+      if (first) {
+        const res = moveRule(next, key, first.key, ctx);
+        if (res.ok) next = res.draft;
+      }
+    }
+    setDraft(next);
+    setRuleWizard(false);
+    setNotice("Rule staged. Review and apply when ready.");
   };
 
   const saveEditor = (fields: RuleFields) => {
@@ -149,6 +217,7 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
   };
 
   const editorInitial = (): RuleFields => {
+    if (editor?.mode === "add" && editor.initial) return editor.initial;
     if (!editor || editor.mode === "add") {
       const scope = filter.scope.startsWith("__") ? "" : filter.scope;
       return { interface: scope } as RuleFields;
@@ -404,50 +473,62 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
           </button>
         </div>
       )}
-      <section className="card">
-        <header className="card-head">
-          <h3>Zone matrix</h3>
-          <span className="muted hint">Click a cell to see its rules</span>
-          <span className="spacer" />
-          {pendingCount > 0 && <span className="tag pending-tag">Showing unapplied changes</span>}
-          <button
-            className="btn small"
-            onClick={() => setZoneWizard(true)}
-            disabled={!ruleset || pendingCount > 0}
-            title={pendingCount ? "Apply or discard your changes first" : "Group interfaces into zones"}
-          >
-            Zone setup
-          </button>
-          <button
-            className="icon-btn"
-            onClick={load}
-            disabled={loading || pendingCount > 0}
-            title={pendingCount ? "Apply or discard your changes before reloading" : "Reload from firewall"}
-            aria-label="Reload from firewall"
-          >
-            <span className={loading ? "spin" : undefined}>
-              <RefreshIcon />
-            </span>
-          </button>
-        </header>
-        {working ? (
-          <ZoneMatrix
-            ruleset={working}
-            selected={selectedCell}
-            onSelect={(cell, from, to) => {
-              const key = cellKey(from.id, to.id);
-              if (key === selectedCell) return clearCell();
-              setSelectedCell(key);
-              set("onlyKeys", { keys: cell.ruleKeys, label: `${from.label} → ${to.label}` });
-            }}
-          />
-        ) : (
-          <p className="muted pad">{loading ? "Loading rules…" : ""}</p>
-        )}
-      </section>
+      {!matrixOff && (
+        <section className={`card${collapsed.matrix ? " collapsed" : ""}`}>
+          <header className="card-head clickable" onClick={headClick("matrix")}>
+            {collapseButton("matrix", "zone matrix")}
+            <h3>Zone matrix</h3>
+            <span className="muted hint">Click a cell to see its rules</span>
+            <span className="spacer" />
+            {pendingCount > 0 && <span className="tag pending-tag">Showing unapplied changes</span>}
+            <button
+              className="btn small"
+              onClick={() => setZoneWizard(true)}
+              disabled={!ruleset || pendingCount > 0}
+              title={pendingCount ? "Apply or discard your changes first" : "Group interfaces into zones"}
+            >
+              Zone setup
+            </button>
+            <button
+              className="icon-btn"
+              onClick={() => toggleSection("matrixOff")}
+              title="Turn off the zone matrix. Bring it back with Show matrix above the rules."
+              aria-label="Turn off the zone matrix"
+            >
+              <CloseIcon />
+            </button>
+            <button
+              className="icon-btn"
+              onClick={load}
+              disabled={loading || pendingCount > 0}
+              title={pendingCount ? "Apply or discard your changes before reloading" : "Reload from firewall"}
+              aria-label="Reload from firewall"
+            >
+              <span className={loading ? "spin" : undefined}>
+                <RefreshIcon />
+              </span>
+            </button>
+          </header>
+          {working ? (
+            <ZoneMatrix
+              ruleset={working}
+              selected={selectedCell}
+              onSelect={(cell, from, to) => {
+                const key = cellKey(from.id, to.id);
+                if (key === selectedCell) return clearCell();
+                setSelectedCell(key);
+                set("onlyKeys", { keys: cell.ruleKeys, label: `${from.label} → ${to.label}` });
+              }}
+            />
+          ) : (
+            <p className="muted pad">{loading ? "Loading rules…" : ""}</p>
+          )}
+        </section>
+      )}
 
-      <section className="card rules-card">
-        <header className="card-head">
+      <section className={`card rules-card${collapsed.rules ? " collapsed" : ""}`}>
+        <header className="card-head clickable" onClick={headClick("rules")}>
+          {collapseButton("rules", "rules")}
           <h3>Rules</h3>
           {filter.onlyKeys && (
             <span className="filter-chip">
@@ -474,14 +555,35 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
               Clear filters
             </button>
           )}
+          {matrixOff && (
+            <button className="btn small" onClick={() => toggleSection("matrixOff")} title="Turn the zone matrix back on">
+              Show matrix
+            </button>
+          )}
           <button className="btn small" onClick={exportCsv} disabled={!working} title="Save the rules as a CSV file">
             Export
           </button>
           <button className="btn small" onClick={() => setImporting(true)} disabled={!draft} title="Compare a CSV with these rules">
             Import
           </button>
-          <button className="btn primary small" onClick={() => openEditor({ mode: "add" })} disabled={!ruleset}>
-            <PlusIcon /> Add rule
+          <button
+            className="btn small"
+            onClick={() => openEditor({ mode: "add" })}
+            disabled={!ruleset}
+            title="Add a rule with the full editor, with every field on one page"
+          >
+            <PlusIcon /> Add
+          </button>
+          <button
+            className="btn primary small"
+            onClick={() => {
+              loadNetworks();
+              setRuleWizard(true);
+            }}
+            disabled={!draft}
+            title="Create a rule step by step"
+          >
+            <WandIcon /> New rule
           </button>
         </header>
 
@@ -633,8 +735,27 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
           initial={editorInitial()}
           interfaces={ruleset.interfaces}
           networks={networks}
+          options={ruleOptions ?? NO_OPTIONS}
+          firewallUrl={firewall.url}
           onCancel={() => setEditor(null)}
           onSave={saveEditor}
+        />
+      )}
+
+      {ruleWizard && ruleset && (
+        <RuleWizard
+          ruleset={ruleset}
+          networks={networks}
+          options={ruleOptions ?? NO_OPTIONS}
+          firewallUrl={firewall.url}
+          initialOn={filter.scope.startsWith("__") ? "" : filter.scope}
+          name={ifName}
+          onCancel={() => setRuleWizard(false)}
+          onFinish={stageWizardRule}
+          onAdvanced={(fields) => {
+            setRuleWizard(false);
+            openEditor({ mode: "add", initial: fields });
+          }}
         />
       )}
 
@@ -755,6 +876,16 @@ function RuleRow({ rule, dragging, drop, onGrab, onEdit, onDuplicate, onToggle, 
         {!rule.enabled && !pending.includes("toggled") && <span className="tag">disabled</span>}
         {rule.readOnly && <span className="tag">automatic</span>}
         {rule.log && <span className="tag">log</span>}
+        {rule.gateway && (
+          <span className="tag route-tag" title={`Policy routing: matching traffic leaves through the ${rule.gateway} gateway`}>
+            via {rule.gateway}
+          </span>
+        )}
+        {rule.schedule && (
+          <span className="tag sched-tag" title={`Only active during the ${rule.schedule} schedule`}>
+            ⏱ {rule.schedule}
+          </span>
+        )}
       </td>
       <td className="ifs">
         {rule.interfaces.length ? (

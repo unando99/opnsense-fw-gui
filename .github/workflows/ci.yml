@@ -63,24 +63,31 @@ jobs:
 
       - name: Give this build its own version (0.1.<run number>) so installers upgrade cleanly
         shell: bash
+        env:
+          HAS_SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
         run: |
           node -e '
             const fs = require("fs");
             const p = "src-tauri/tauri.conf.json";
             const c = JSON.parse(fs.readFileSync(p, "utf8"));
             c.version = "0.1." + process.env.GITHUB_RUN_NUMBER;
+            // Signed update packages need the updater key, which only this repository has.
+            c.bundle.createUpdaterArtifacts = process.env.HAS_SIGNING_KEY === "true";
             fs.writeFileSync(p, JSON.stringify(c, null, 2) + "\n");
-            console.log("version", c.version);
+            console.log("version", c.version, "updater artifacts", c.bundle.createUpdaterArtifacts);
           '
 
       - name: Build installers
         run: npm run tauri build
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
       - name: Use file names without spaces (Linux package tools split on them)
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          find src-tauri/target/release/bundle -type f \( -name '*.rpm' -o -name '*.deb' -o -name '*.AppImage' \) -name '* *' |
+          find src-tauri/target/release/bundle -type f \( -name '*.rpm*' -o -name '*.deb*' -o -name '*.AppImage*' \) -name '* *' |
             while read -r f; do mv "$f" "$(dirname "$f")/$(basename "$f" | sed 's/OPNsense Rules/opnsense-rules/; s/ /-/g')"; done
           find src-tauri/target/release/bundle -type f \( -name '*.rpm' -o -name '*.deb' -o -name '*.AppImage' \)
 
@@ -94,6 +101,8 @@ jobs:
             src-tauri/target/release/bundle/**/*.msi
             src-tauri/target/release/bundle/**/*.exe
             src-tauri/target/release/bundle/**/*.dmg
+            src-tauri/target/release/bundle/**/*.app.tar.gz
+            src-tauri/target/release/bundle/**/*.sig
             !src-tauri/target/release/bundle/**/linuxdeploy*
           if-no-files-found: error
           retention-days: 14
@@ -121,6 +130,47 @@ jobs:
           cp out/*_amd64.deb out/opnsense-rules_amd64.deb
           cp out/*_amd64.AppImage out/opnsense-rules_amd64.AppImage
           ls -l out
+
+      - name: Describe the signed updates for the in-app updater (latest.json)
+        shell: bash
+        env:
+          VERSION: 0.1.${{ github.run_number }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const files = fs.readdirSync("out");
+            const base = `https://github.com/${process.env.GITHUB_REPOSITORY}/releases/download/v${process.env.VERSION}/`;
+            // Updater platform keys: <os>-<arch>-<bundle type>, plus a plain <os>-<arch> fallback where only one type exists.
+            const kinds = [
+              [/\.x86_64\.rpm$/, ["linux-x86_64-rpm"]],
+              [/_amd64\.deb$/, ["linux-x86_64-deb"]],
+              [/_amd64\.AppImage$/, ["linux-x86_64-appimage"]],
+              [/-setup\.exe$/, ["windows-x86_64-nsis", "windows-x86_64"]],
+              [/\.msi$/, ["windows-x86_64-msi"]],
+              [/\.app\.tar\.gz$/, ["darwin-aarch64-app", "darwin-aarch64"]],
+            ];
+            const platforms = {};
+            for (const f of files) {
+              // Skip the fixed-name copies made above; latest.json points at the versioned files.
+              if (!fs.existsSync(`out/${f}.sig`) || /^opnsense-rules(\.x86_64\.rpm|_amd64\.(deb|AppImage))$/.test(f)) continue;
+              const kind = kinds.find(([re]) => re.test(f));
+              if (!kind) continue;
+              const entry = { signature: fs.readFileSync(`out/${f}.sig`, "utf8").trim(), url: base + encodeURIComponent(f) };
+              for (const k of kind[1]) platforms[k] = entry;
+            }
+            if (!Object.keys(platforms).length) {
+              console.log("No signed update packages (TAURI_SIGNING_PRIVATE_KEY is not set), so no latest.json.");
+              process.exit(0);
+            }
+            const manifest = {
+              version: process.env.VERSION,
+              notes: `Build of main at ${process.env.GITHUB_SHA.slice(0, 7)}.`,
+              pub_date: new Date().toISOString(),
+              platforms,
+            };
+            fs.writeFileSync("out/latest.json", JSON.stringify(manifest, null, 2));
+            console.log(Object.keys(platforms));
+          '
 
       - name: Create the release
         env:

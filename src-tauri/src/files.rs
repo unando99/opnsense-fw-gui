@@ -1,4 +1,4 @@
-//! Save and open dialogs for CSV import/export. The user picks the path in a
+//! Save and open dialogs for CSV import/export and config downloads. The user picks the path in a
 //! native dialog, so the UI can't read or write arbitrary files.
 
 use crate::error::{AppError, AppResult};
@@ -14,10 +14,11 @@ pub struct OpenedFile {
 /// Asks where to save and writes the text there. Returns the path, or None if cancelled.
 #[tauri::command]
 pub async fn save_text_file(app: tauri::AppHandle, default_name: String, contents: String) -> AppResult<Option<String>> {
+    let (label, ext) = if default_name.ends_with(".xml") { ("XML", "xml") } else { ("CSV", "csv") };
     let picked = app
         .dialog()
         .file()
-        .add_filter("CSV", &["csv"])
+        .add_filter(label, &[ext])
         .set_file_name(default_name.replace(['/', '\\'], "_"))
         .blocking_save_file();
     let Some(path) = picked.and_then(|p| p.into_path().ok()) else { return Ok(None) };

@@ -4,6 +4,8 @@ import { FirewallDialog } from "./components/FirewallDialog";
 import { EditIcon, PlugIcon, PlusIcon, ShieldIcon, TrashIcon } from "./components/Icons";
 import { pendingKey, ResourceView, type PendingState } from "./components/ResourceView";
 import { RulesView } from "./components/RulesView";
+import { BackupsView } from "./components/BackupsView";
+import { UpdateCheck } from "./components/UpdateCheck";
 import type { ResourceKind } from "./resources";
 import { applyTheme, loadTheme, type ThemeChoice } from "./theme";
 import "./App.css";
@@ -66,6 +68,7 @@ export default function App() {
           ))}
         </ul>
         {loadError && <p className="error pad">{loadError}</p>}
+        <UpdateCheck />
         <div className="theme-switch" role="radiogroup" aria-label="Theme">
           {(["system", "light", "dark"] as const).map((t) => (
             <button key={t} role="radio" aria-checked={theme === t} className={theme === t ? "on" : undefined} onClick={() => pickTheme(t)}>
@@ -194,7 +197,7 @@ function FirewallDetails({
       {status === "error" && <p className="banner error-banner">{message}</p>}
       <nav className="tabs" role="tablist">
         {TABS.map((t) => {
-          const p = t.id !== "rules" && pending[TAB_PENDING[t.id]];
+          const p = TAB_PENDING[t.id] && pending[TAB_PENDING[t.id]];
           return (
             <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? "on" : undefined} onClick={() => setTab(t.id)}>
               {t.label}
@@ -204,7 +207,8 @@ function FirewallDetails({
         })}
       </nav>
       {tab === "rules" && <RulesView firewall={firewall} />}
-      {tab !== "rules" && (() => {
+      {tab === "backups" && <BackupsView firewall={firewall} />}
+      {tab !== "rules" && tab !== "backups" && (() => {
         const kind: ResourceKind = tab === "aliases" ? "alias" : tab === "zones" ? "group" : natKind;
         const key = pendingKey(kind);
         return (
@@ -233,16 +237,17 @@ function FirewallDetails({
   );
 }
 
-type Tab = "rules" | "aliases" | "zones" | "nat";
+type Tab = "rules" | "aliases" | "zones" | "nat" | "backups";
 const TABS: { id: Tab; label: string }[] = [
   { id: "rules", label: "Rules" },
   { id: "aliases", label: "Aliases" },
   { id: "zones", label: "Zones" },
   { id: "nat", label: "NAT" },
+  { id: "backups", label: "Backups" },
 ];
 const NAT_KINDS: { kind: ResourceKind; label: string }[] = [
   { kind: "portForward", label: "Port forward" },
   { kind: "outbound", label: "Outbound" },
   { kind: "oneToOne", label: "One-to-one" },
 ];
-const TAB_PENDING: Record<Tab, string> = { rules: "", aliases: "alias", zones: "group", nat: "nat" };
+const TAB_PENDING: Record<Tab, string> = { rules: "", aliases: "alias", zones: "group", nat: "nat", backups: "" };

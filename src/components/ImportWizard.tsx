@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api, errorMessage } from "../api";
 import { planImport, type ImportItem, type ImportPlan } from "../csvRules";
 import type { Rule } from "../rules";
+import { useDraggable } from "./useDraggable";
 import { CloseIcon } from "./Icons";
 
 interface Props {
@@ -28,6 +29,7 @@ const FIELD_LABELS: Record<string, string> = {
 const KIND_LABEL: Record<ImportItem["kind"], string> = { add: "New", update: "Changed", delete: "Not in file", order: "Order" };
 
 export function ImportWizard({ rules, currentCsv, interfaceName, onCancel, onStage }: Props) {
+  const drag = useDraggable();
   const [step, setStep] = useState<"source" | "review">("source");
   const [text, setText] = useState("");
   const [fileName, setFileName] = useState<string | null>(null);
@@ -92,8 +94,8 @@ export function ImportWizard({ rules, currentCsv, interfaceName, onCancel, onSta
 
   return (
     <div className="overlay" role="dialog" aria-modal="true" aria-label="Import rules from CSV">
-      <div className="dialog wizard">
-        <header className="wizard-head">
+      <div className="dialog wizard" style={drag.style}>
+        <header className="wizard-head drag-handle" {...drag.handleProps}>
           <div>
             <h3>Import rules from CSV</h3>
             <ol className="steps">
