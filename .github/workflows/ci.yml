@@ -94,6 +94,7 @@ jobs:
             src-tauri/target/release/bundle/**/*.msi
             src-tauri/target/release/bundle/**/*.exe
             src-tauri/target/release/bundle/**/*.dmg
+            !src-tauri/target/release/bundle/**/linuxdeploy*
           if-no-files-found: error
           retention-days: 14
 
@@ -114,7 +115,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p out
-          find artifacts -type f | while read -r f; do cp "$f" "out/$(basename "$f" | sed 's/ /-/g')"; done
+          find artifacts -type f ! -name 'linuxdeploy*' | while read -r f; do cp "$f" "out/$(basename "$f" | sed 's/ /-/g')"; done
           # Fixed names let releases/latest/download/<name> always point at the newest build.
           cp out/*.x86_64.rpm out/opnsense-rules.x86_64.rpm
           cp out/*_amd64.deb out/opnsense-rules_amd64.deb

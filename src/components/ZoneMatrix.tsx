@@ -83,13 +83,20 @@ export function ZoneMatrix({ ruleset, selected, onSelect }: Props) {
         <span>
           <i className="badge contrary">n</i> Exceptions that do the opposite
         </span>
+        {!ruleset.interfaceInfo?.length && (
+          <span className="warn-text" title="Add the Status: Interfaces privilege to this API key's user so aliases can be compared with each zone's subnets.">
+            Zone subnets unavailable: aliases count as partial
+          </span>
+        )}
         <span
           className="info"
           title={
             "Each cell shows what happens to traffic from the row's zone to the column's zone, " +
             "decided by the first rule that covers all of it. Numbers count narrower rules checked first, " +
             "such as one port or host. Default means no rule matched, so OPNsense blocks it. " +
-            "OPNsense's automatic rules are left out. A rule to \"not\" an alias of private networks counts as full internet access. " +
+            "OPNsense's automatic rules are left out. Host and network aliases are compared with each zone's subnets " +
+            "(IPv4-only aliases count for IPv4); URL, GeoIP and hostname entries can't be checked, so they count as narrower rules. " +
+            "A rule to \"not\" an alias of private networks counts as full internet access. " +
             "Mixed means interfaces in a group get different results. Outbound-direction rules aren't included."
           }
         >

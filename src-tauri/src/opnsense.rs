@@ -183,6 +183,10 @@ pub struct Ruleset {
     /// rules on groups it belongs to. Empty if the key can't read groups.
     pub groups: Vec<serde_json::Value>,
     pub categories: Vec<serde_json::Value>,
+    /// Alias definitions, so the matrix can tell which zones an alias like IOT_NET covers.
+    pub alias_items: Vec<serde_json::Value>,
+    /// Interface addresses (`interfaces/overview/interfacesInfo`), for each zone's subnets.
+    pub interface_info: Vec<serde_json::Value>,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -194,11 +198,13 @@ struct CategoryList {
 /// Loads all rules (including automatic and legacy rules) plus the lookups used for filtering.
 pub async fn load_ruleset(client: &Client) -> Result<Ruleset, ApiError> {
     let all = search_body(-1);
-    let (rules, interfaces, groups, categories) = tokio::join!(
+    let (rules, interfaces, groups, categories, alias_items, interface_info) = tokio::join!(
         client.post::<_, SearchResponse>("firewall/filter/searchRule", &all),
         client.get::<serde_json::Value>("firewall/filter/getInterfaceList", &[]),
         client.post::<_, SearchResponse>("firewall/group/searchItem", &all),
         client.get::<CategoryList>("firewall/filter/listCategories", &[]),
+        client.post::<_, SearchResponse>("firewall/alias/searchItem", &all),
+        client.post::<_, SearchResponse>("interfaces/overview/interfacesInfo", &all),
     );
     Ok(Ruleset {
         rules: rules?.rows,
@@ -206,6 +212,9 @@ pub async fn load_ruleset(client: &Client) -> Result<Ruleset, ApiError> {
         // Groups and categories only enrich filtering, so a missing privilege isn't fatal.
         groups: groups.map(|g| g.rows).unwrap_or_default(),
         categories: categories.map(|c| c.rows).unwrap_or_default(),
+        // Without these the matrix falls back to treating aliases as partial matches.
+        alias_items: alias_items.map(|a| a.rows).unwrap_or_default(),
+        interface_info: interface_info.map(|i| i.rows).unwrap_or_default(),
     })
 }
 

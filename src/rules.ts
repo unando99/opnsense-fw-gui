@@ -65,6 +65,10 @@ export interface Ruleset {
   groups: InterfaceGroup[];
   categories: string[];
   aliases: string[];
+  /** Raw alias definitions, for resolving alias contents in the matrix. */
+  aliasItems?: Record<string, unknown>[];
+  /** Raw interface address rows, for each zone's subnets. */
+  interfaceInfo?: Record<string, unknown>[];
 }
 
 const str = (v: unknown): string => (v === undefined || v === null ? "" : String(v));
@@ -161,6 +165,8 @@ export function normalizeRuleset(raw: {
   interfaces: Record<string, RawInterfaceSection>;
   groups: Record<string, unknown>[];
   categories: Record<string, unknown>[];
+  aliasItems?: Record<string, unknown>[];
+  interfaceInfo?: Record<string, unknown>[];
 }): Ruleset {
   const rules = raw.rules.map(normalizeRule);
   const interfaces = ["floating", "groups", "interfaces", "any"]
@@ -173,7 +179,7 @@ export function normalizeRuleset(raw: {
   const aliases = Array.from(new Set(rules.flatMap((r) => [...r.source.aliases, ...r.destination.aliases]))).sort(
     (a, b) => a.localeCompare(b),
   );
-  return { rules, interfaces, groups, categories, aliases };
+  return { rules, interfaces, groups, categories, aliases, aliasItems: raw.aliasItems, interfaceInfo: raw.interfaceInfo };
 }
 
 export interface RuleFilter {

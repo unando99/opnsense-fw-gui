@@ -36,6 +36,8 @@ export interface RawRuleset {
   interfaces: Record<string, { items?: { value: string; label: string; type: "floating" | "group" | "interface" | "any" }[] }>;
   groups: Record<string, unknown>[];
   categories: Record<string, unknown>[];
+  aliasItems?: Record<string, unknown>[];
+  interfaceInfo?: Record<string, unknown>[];
 }
 
 export interface ApplyReport {
