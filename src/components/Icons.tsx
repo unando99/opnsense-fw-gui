@@ -70,3 +70,14 @@ export const CopyIcon = () => (
     <path d="M5 15V5a2 2 0 0 1 2-2h10" />
   </svg>
 );
+export const ChevronIcon = () => (
+  <svg {...base}>
+    <path d="m6 9 6 6 6-6" />
+  </svg>
+);
+export const WandIcon = () => (
+  <svg {...base}>
+    <path d="m15 4 5 5L9 20H4v-5z" />
+    <path d="M18 2v3M21 5h-3M3 3l1.5 1.5" />
+  </svg>
+);
