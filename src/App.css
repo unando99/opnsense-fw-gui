@@ -451,3 +451,18 @@ td.self { background: repeating-linear-gradient(135deg, var(--hover) 0 4px, tran
 .diff td.to { color: var(--pass); }
 .diff td.arrow { color: var(--muted); }
 .change-item .hint { margin: 4px 0 0 26px; }
+
+/* Zone setup */
+.zone-hint { display: flex; align-items: center; gap: 10px; background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent); color: var(--text); }
+.zone-setup { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.grid.compact td, .grid.compact th { padding-top: 5px; padding-bottom: 5px; }
+.grid.compact select { height: 28px; }
+.zone-list { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--border); border-radius: 8px; padding: 10px; }
+.zone-list-head { display: flex; align-items: center; justify-content: space-between; }
+.zone-entry { display: flex; flex-direction: column; gap: 3px; padding: 6px 0; border-top: 1px solid var(--border); }
+.zone-entry-row { display: flex; gap: 6px; align-items: center; }
+.zone-entry-row input { flex: 1; height: 30px; }
+.zone-rules h4 { margin: 4px 0 8px; font-size: 13px; }
+.warn-text { color: var(--warn-text); }
+.confirm-list { margin: 0; padding-left: 20px; line-height: 1.6; display: flex; flex-direction: column; gap: 6px; }
+@media (max-width: 720px) { .zone-setup { grid-template-columns: 1fr; } }

@@ -30,6 +30,8 @@ import {
 import { CloseIcon, CopyIcon, EditIcon, GripIcon, PlusIcon, RefreshIcon, SearchIcon, TrashIcon } from "./Icons";
 import { applyImport, exportRulesCsv } from "../csvRules";
 import { ImportWizard } from "./ImportWizard";
+import { ZoneWizard, type ZoneSetupResult } from "./ZoneWizard";
+import { suggestsZoneSetup, zoneCandidates, type SharedRule } from "../zoneSetup";
 import { RuleEditor } from "./RuleEditor";
 import { ZoneMatrix } from "./ZoneMatrix";
 
@@ -62,6 +64,18 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
   const [drop, setDrop] = useState<DropTarget | null>(null);
   const [dragKey, setDragKey] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
+  const [zoneWizard, setZoneWizard] = useState(false);
+  const [zoneBusy, setZoneBusy] = useState(false);
+  const [zoneError, setZoneError] = useState<string | null>(null);
+  const [zoneRules, setZoneRules] = useState<SharedRule[] | null>(null);
+  const zoneHintKey = `zone-hint-dismissed:${firewall.id}`;
+  const [zoneHintDismissed, setZoneHintDismissed] = useState(() => {
+    try {
+      return localStorage.getItem(zoneHintKey) === "1";
+    } catch {
+      return false;
+    }
+  });
   const tbodyRef = useRef<HTMLTableSectionElement>(null);
 
   const load = useCallback(async () => {
@@ -223,6 +237,57 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
     }
   };
 
+  const finishZones = async (result: ZoneSetupResult) => {
+    setZoneBusy(true);
+    setZoneError(null);
+    try {
+      for (const z of result.zones) {
+        await api.resourceSave(firewall.id, "group", null, {
+          ifname: z.name,
+          members: z.members.join(","),
+          descr: "Created by zone setup",
+        });
+      }
+      await api.resourceApply(firewall.id, "group");
+      setZoneRules(result.rules.map((r) => r.rule));
+      setZoneWizard(false);
+      await load();
+    } catch (e) {
+      setZoneError(errorMessage(e));
+    } finally {
+      setZoneBusy(false);
+    }
+  };
+
+  // Once the reloaded ruleset knows the new zones, stage the zone rules in their section.
+  useEffect(() => {
+    if (!zoneRules || !draft || !ruleset) return;
+    const names = new Set(zoneRules.map((r) => r.fields.interface));
+    if (![...names].every((n) => ctx.groupNames.has(n))) return;
+    let d = draft;
+    for (const r of zoneRules) {
+      d = addRule(d, r.fields, ctx);
+      for (const key of r.replaces) d = deleteRule(d, key);
+    }
+    setDraft(d);
+    setZoneRules(null);
+    setNotice(
+      zoneRules.length
+        ? `Zones created. ${zoneRules.length} zone rules are staged; review and apply when ready.`
+        : "Zones created. Your rules are unchanged.",
+    );
+  }, [zoneRules, draft, ruleset, ctx]);
+
+  const showZoneHint = !!ruleset && !zoneHintDismissed && suggestsZoneSetup(ruleset);
+  const dismissZoneHint = () => {
+    setZoneHintDismissed(true);
+    try {
+      localStorage.setItem(zoneHintKey, "1");
+    } catch {
+      /* per-viewer convenience only */
+    }
+  };
+
   const lockout = useMemo(
     () => (reviewing && ruleset && working ? lostFirewallAccess(ruleset, working) : []),
     [reviewing, ruleset, working],
@@ -324,12 +389,35 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
           </button>
         </div>
       )}
+      {showZoneHint && (
+        <div className="banner zone-hint">
+          <span>
+            <b>{zoneCandidates(ruleset!).filter((c) => !c.internet && c.ruleCount > 0).length} interfaces</b> have their own rules
+            and aren't in a zone. Grouping them into zones lets them share rules and makes the matrix easier to read.
+          </span>
+          <span className="spacer" />
+          <button className="btn primary small" onClick={() => setZoneWizard(true)} disabled={pendingCount > 0}>
+            Set up zones
+          </button>
+          <button className="icon-btn" onClick={dismissZoneHint} aria-label="Dismiss">
+            <CloseIcon />
+          </button>
+        </div>
+      )}
       <section className="card">
         <header className="card-head">
           <h3>Zone matrix</h3>
           <span className="muted hint">Click a cell to see its rules</span>
           <span className="spacer" />
           {pendingCount > 0 && <span className="tag pending-tag">Showing unapplied changes</span>}
+          <button
+            className="btn small"
+            onClick={() => setZoneWizard(true)}
+            disabled={!ruleset || pendingCount > 0}
+            title={pendingCount ? "Apply or discard your changes first" : "Group interfaces into zones"}
+          >
+            Zone setup
+          </button>
           <button
             className="icon-btn"
             onClick={load}
@@ -550,6 +638,18 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
         />
       )}
 
+      {zoneWizard && ruleset && (
+        <ZoneWizard
+          ruleset={ruleset}
+          busy={zoneBusy}
+          error={zoneError}
+          onCancel={() => {
+            setZoneWizard(false);
+            setZoneError(null);
+          }}
+          onFinish={finishZones}
+        />
+      )}
       {importing && draft && working && (
         <ImportWizard
           rules={draftRows(draft)}
