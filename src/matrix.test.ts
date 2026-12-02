@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildMatrix, cellKey, describeCell, FIREWALL_ZONE } from "./matrix";
+import { buildMatrix, cellKey, describeCell, FIREWALL_ZONE, lostFirewallAccess } from "./matrix";
 import { normalizeRuleset } from "./rules";
 
 const U = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -86,5 +86,25 @@ describe("buildMatrix", () => {
       interfaces: [...rs.interfaces, { value: "trusted", label: "Trusted", type: "group" }],
     });
     expect(lanOnlyBlock.cells.get(cellKey("trusted", "wan"))!.verdict).toBe("mixed");
+  });
+});
+
+describe("lostFirewallAccess", () => {
+  it("flags zones that lose access to the firewall", () => {
+    const blocked = {
+      ...rs,
+      rules: [
+        { ...rs.rules[0] },
+        ...normalizeRuleset({
+          rules: [{ uuid: U(9), action: "block", interface: "opt2", protocol: "any", destination_net: "(self)" }],
+          interfaces: {},
+          groups: [],
+          categories: [],
+        }).rules,
+        ...rs.rules.slice(1),
+      ],
+    };
+    expect(lostFirewallAccess(rs, blocked).map((z) => z.id)).toEqual(["opt2"]);
+    expect(lostFirewallAccess(rs, rs)).toEqual([]);
   });
 });

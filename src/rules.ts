@@ -42,7 +42,11 @@ export interface Rule {
   categoryColors: string[];
   description: string;
   raw: Record<string, unknown>;
+  /** Unapplied local changes to this rule. */
+  pending?: PendingMark[];
 }
+
+export type PendingMark = "new" | "edited" | "deleted" | "moved" | "toggled";
 
 export interface InterfaceOption {
   value: string;

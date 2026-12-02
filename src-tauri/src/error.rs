@@ -12,6 +12,8 @@ pub enum AppError {
     #[error("Could not read or write settings: {0}")]
     Storage(String),
     #[error("{0}")]
+    Apply(String),
+    #[error("{0}")]
     Api(#[from] crate::opnsense::ApiError),
 }
 
@@ -23,6 +25,7 @@ impl Serialize for AppError {
             AppError::NotFound => "not_found",
             AppError::Keyring(_) => "keyring",
             AppError::Storage(_) => "storage",
+            AppError::Apply(_) => "apply",
             AppError::Api(e) => e.kind(),
         };
         let mut st = s.serialize_struct("AppError", 2)?;

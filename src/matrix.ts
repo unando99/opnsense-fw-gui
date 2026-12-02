@@ -220,3 +220,17 @@ export function describeCell(cell: Cell): {
   const detail = n ? `${n} exception${n === 1 ? "" : "s"}` : cell.isDefault ? "default" : "";
   return { label: cell.verdict === "allow" ? "Allow" : "Block", detail, tone: cell.verdict, contrary };
 }
+
+/**
+ * Zones that can reach the firewall itself now but would no longer be fully allowed to
+ * after a change. If the app's computer is in one of them, applying could lock it out.
+ */
+export function lostFirewallAccess(before: Ruleset, after: Ruleset): Zone[] {
+  const a = buildMatrix(before);
+  const b = buildMatrix(after);
+  return a.sources.filter((z) => {
+    const was = a.cells.get(cellKey(z.id, FIREWALL_ZONE));
+    const now = b.cells.get(cellKey(z.id, FIREWALL_ZONE));
+    return was?.verdict === "allow" && now?.verdict !== "allow";
+  });
+}

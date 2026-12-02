@@ -1,3 +1,4 @@
+mod changes;
 mod error;
 mod opnsense;
 mod secrets;
@@ -71,6 +72,38 @@ async fn load_ruleset(id: String, store: tauri::State<'_, StoreState>) -> AppRes
     Ok(opnsense::load_ruleset(&client).await?)
 }
 
+fn client_for(id: &str, store: &tauri::State<'_, StoreState>) -> AppResult<Client> {
+    let fw = store.lock().unwrap().get(id)?;
+    Ok(Client::for_firewall(&fw, secrets::load(&fw.id)?)?)
+}
+
+/// Saves staged rule changes on the firewall, applies them, and re-checks the connection.
+#[tauri::command]
+async fn apply_changes(
+    id: String,
+    changes: Vec<changes::Change>,
+    store: tauri::State<'_, StoreState>,
+) -> AppResult<changes::ApplyReport> {
+    let client = client_for(&id, &store)?;
+    changes::apply(&client, &changes).await.map_err(|e| match e {
+        changes::ApplyError::Api(api) => AppError::Api(api),
+        step => AppError::Apply(step.to_string()),
+    })
+}
+
+/// Restores the configuration saved before the last apply.
+#[tauri::command]
+async fn undo_apply(id: String, backup: String, store: tauri::State<'_, StoreState>) -> AppResult<()> {
+    let client = client_for(&id, &store)?;
+    Ok(opnsense::revert_to_backup(&client, &backup).await?)
+}
+
+#[tauri::command]
+async fn network_options(id: String, store: tauri::State<'_, StoreState>) -> AppResult<serde_json::Value> {
+    let client = client_for(&id, &store)?;
+    Ok(opnsense::network_options(&client).await?)
+}
+
 #[tauri::command]
 fn save_firewall(input: FirewallInput, store: tauri::State<'_, StoreState>) -> AppResult<Firewall> {
     let name = input.name.trim().to_string();
@@ -122,6 +155,9 @@ pub fn run() {
             test_new_connection,
             test_firewall,
             load_ruleset,
+            apply_changes,
+            undo_apply,
+            network_options,
             save_firewall,
             remove_firewall
         ])
