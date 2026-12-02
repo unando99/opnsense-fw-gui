@@ -76,6 +76,14 @@ jobs:
       - name: Build installers
         run: npm run tauri build
 
+      - name: Use file names without spaces (Linux package tools split on them)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          find src-tauri/target/release/bundle -type f \( -name '*.rpm' -o -name '*.deb' -o -name '*.AppImage' \) -name '* *' |
+            while read -r f; do mv "$f" "$(dirname "$f")/$(basename "$f" | sed 's/OPNsense Rules/opnsense-rules/; s/ /-/g')"; done
+          find src-tauri/target/release/bundle -type f \( -name '*.rpm' -o -name '*.deb' -o -name '*.AppImage' \)
+
       - uses: actions/upload-artifact@v4
         with:
           name: opnsense-rules-${{ matrix.platform }}

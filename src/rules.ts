@@ -144,10 +144,16 @@ interface RawInterfaceSection {
   items?: { value: string; label: string; type: InterfaceOption["type"] }[];
 }
 
-/** OPNsense shows built-in interfaces without a description as their uppercased name. */
+/**
+ * OPNsense shows built-in interfaces without a description as their uppercased
+ * device name (e.g. "ENC0"). The value can be the device ("enc0") or an assigned
+ * slot ("opt5"), so match on the label as well as the value.
+ */
 const BUILTIN_LABELS: Record<string, string> = { enc0: "IPsec", openvpn: "OpenVPN", wireguard: "WireGuard", lo0: "Loopback" };
 export function friendlyInterfaceLabel(value: string, label: string): string {
-  return BUILTIN_LABELS[value] && label.toUpperCase() === value.toUpperCase() ? BUILTIN_LABELS[value] : label;
+  const fromLabel = BUILTIN_LABELS[label.trim().toLowerCase()];
+  if (fromLabel) return fromLabel;
+  return BUILTIN_LABELS[value] && (!label || label.toUpperCase() === value.toUpperCase()) ? BUILTIN_LABELS[value] : label;
 }
 
 export function normalizeRuleset(raw: {

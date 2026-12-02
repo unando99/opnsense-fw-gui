@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaultFilter, filterRules, normalizeRuleset } from "./rules";
+import { defaultFilter, filterRules, normalizeRuleset, friendlyInterfaceLabel } from "./rules";
 
 const U = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
@@ -62,5 +62,15 @@ describe("filterRules", () => {
   it("can hide disabled and automatic rules", () => {
     expect(ids({ showDisabled: false })).not.toContain("Block DMZ v6");
     expect(ids({ showAutomatic: false })).not.toContain("Anti-lockout");
+  });
+});
+
+describe("friendlyInterfaceLabel", () => {
+  it("renames built-in devices by value or by their default label", () => {
+    expect(friendlyInterfaceLabel("enc0", "ENC0")).toBe("IPsec");
+    expect(friendlyInterfaceLabel("opt7", "ENC0")).toBe("IPsec");
+    expect(friendlyInterfaceLabel("opt8", "OPENVPN")).toBe("OpenVPN");
+    expect(friendlyInterfaceLabel("opt1", "LAN")).toBe("LAN");
+    expect(friendlyInterfaceLabel("enc0", "My Tunnels")).toBe("My Tunnels");
   });
 });

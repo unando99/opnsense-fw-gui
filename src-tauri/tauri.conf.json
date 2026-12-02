@@ -32,6 +32,23 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "publisher": "unando99",
+    "homepage": "https://github.com/unando99/opnsense-fw-gui",
+    "category": "Utility",
+    "shortDescription": "Manage OPNsense firewall rules",
+    "longDescription": "Desktop app for managing OPNsense firewall rules, zones, aliases and NAT through the OPNsense API, with a zone matrix overview.",
+    "linux": {
+      "rpm": {
+        "files": {
+          "/usr/share/metainfo/com.opnsensefwgui.app.metainfo.xml": "linux/com.opnsensefwgui.app.metainfo.xml"
+        }
+      },
+      "deb": {
+        "files": {
+          "/usr/share/metainfo/com.opnsensefwgui.app.metainfo.xml": "linux/com.opnsensefwgui.app.metainfo.xml"
+        }
+      }
+    }
   }
 }
