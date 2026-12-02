@@ -560,3 +560,5 @@ td.self { background: repeating-linear-gradient(135deg, var(--hover) 0 4px, tran
 .rule-wizard .segmented { align-self: flex-start; }
 .wizard-head.drag-handle { cursor: grab; user-select: none; touch-action: none; }
 .wizard-head.drag-handle:active { cursor: grabbing; }
+.matrix-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 10px; font-size: 12px; }
+.matrix-filter .if-chip small { margin-left: 2px; opacity: 0.7; }

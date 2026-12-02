@@ -84,6 +84,7 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
       }
       return next;
     });
+  const matrixOff = !!collapsed.matrixOff;
   /** Clicking the title bar collapses the card, unless the click was on one of its controls. */
   const headClick = (id: string) => (e: React.MouseEvent) => {
     if ((e.target as HTMLElement).closest("button, input, select, label, a")) return;
@@ -465,48 +466,58 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
           </button>
         </div>
       )}
-      <section className={`card${collapsed.matrix ? " collapsed" : ""}`}>
-        <header className="card-head clickable" onClick={headClick("matrix")}>
-          {collapseButton("matrix", "zone matrix")}
-          <h3>Zone matrix</h3>
-          <span className="muted hint">Click a cell to see its rules</span>
-          <span className="spacer" />
-          {pendingCount > 0 && <span className="tag pending-tag">Showing unapplied changes</span>}
-          <button
-            className="btn small"
-            onClick={() => setZoneWizard(true)}
-            disabled={!ruleset || pendingCount > 0}
-            title={pendingCount ? "Apply or discard your changes first" : "Group interfaces into zones"}
-          >
-            Zone setup
-          </button>
-          <button
-            className="icon-btn"
-            onClick={load}
-            disabled={loading || pendingCount > 0}
-            title={pendingCount ? "Apply or discard your changes before reloading" : "Reload from firewall"}
-            aria-label="Reload from firewall"
-          >
-            <span className={loading ? "spin" : undefined}>
-              <RefreshIcon />
-            </span>
-          </button>
-        </header>
-        {working ? (
-          <ZoneMatrix
-            ruleset={working}
-            selected={selectedCell}
-            onSelect={(cell, from, to) => {
-              const key = cellKey(from.id, to.id);
-              if (key === selectedCell) return clearCell();
-              setSelectedCell(key);
-              set("onlyKeys", { keys: cell.ruleKeys, label: `${from.label} → ${to.label}` });
-            }}
-          />
-        ) : (
-          <p className="muted pad">{loading ? "Loading rules…" : ""}</p>
-        )}
-      </section>
+      {!matrixOff && (
+        <section className={`card${collapsed.matrix ? " collapsed" : ""}`}>
+          <header className="card-head clickable" onClick={headClick("matrix")}>
+            {collapseButton("matrix", "zone matrix")}
+            <h3>Zone matrix</h3>
+            <span className="muted hint">Click a cell to see its rules</span>
+            <span className="spacer" />
+            {pendingCount > 0 && <span className="tag pending-tag">Showing unapplied changes</span>}
+            <button
+              className="btn small"
+              onClick={() => setZoneWizard(true)}
+              disabled={!ruleset || pendingCount > 0}
+              title={pendingCount ? "Apply or discard your changes first" : "Group interfaces into zones"}
+            >
+              Zone setup
+            </button>
+            <button
+              className="icon-btn"
+              onClick={() => toggleSection("matrixOff")}
+              title="Turn off the zone matrix. Bring it back with Show matrix above the rules."
+              aria-label="Turn off the zone matrix"
+            >
+              <CloseIcon />
+            </button>
+            <button
+              className="icon-btn"
+              onClick={load}
+              disabled={loading || pendingCount > 0}
+              title={pendingCount ? "Apply or discard your changes before reloading" : "Reload from firewall"}
+              aria-label="Reload from firewall"
+            >
+              <span className={loading ? "spin" : undefined}>
+                <RefreshIcon />
+              </span>
+            </button>
+          </header>
+          {working ? (
+            <ZoneMatrix
+              ruleset={working}
+              selected={selectedCell}
+              onSelect={(cell, from, to) => {
+                const key = cellKey(from.id, to.id);
+                if (key === selectedCell) return clearCell();
+                setSelectedCell(key);
+                set("onlyKeys", { keys: cell.ruleKeys, label: `${from.label} → ${to.label}` });
+              }}
+            />
+          ) : (
+            <p className="muted pad">{loading ? "Loading rules…" : ""}</p>
+          )}
+        </section>
+      )}
 
       <section className={`card rules-card${collapsed.rules ? " collapsed" : ""}`}>
         <header className="card-head clickable" onClick={headClick("rules")}>
@@ -535,6 +546,11 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
           {filtered && (
             <button className="link" onClick={clearAll}>
               Clear filters
+            </button>
+          )}
+          {matrixOff && (
+            <button className="btn small" onClick={() => toggleSection("matrixOff")} title="Turn the zone matrix back on">
+              Show matrix
             </button>
           )}
           <button className="btn small" onClick={exportCsv} disabled={!working} title="Save the rules as a CSV file">
