@@ -24,6 +24,8 @@ pub enum ApiError {
     Http { status: u16, body: String },
     #[error("Unexpected response from the firewall: {0}")]
     Decode(String),
+    #[error("The firewall rejected the change: {0}")]
+    Rejected(String),
 }
 
 impl ApiError {
@@ -36,6 +38,7 @@ impl ApiError {
             ApiError::Network(_) => "network",
             ApiError::Http { .. } => "http",
             ApiError::Decode(_) => "decode",
+            ApiError::Rejected(_) => "rejected",
         }
     }
 }
@@ -206,6 +209,110 @@ pub async fn load_ruleset(client: &Client) -> Result<Ruleset, ApiError> {
     })
 }
 
+// ---------------------------------------------------------------------------
+// Rule changes
+// ---------------------------------------------------------------------------
+
+/// Rule fields as OPNsense's flat string form, e.g. `{"action": "pass", "interface": "lan"}`.
+pub type RuleFields = serde_json::Map<String, serde_json::Value>;
+
+/// OPNsense mutations return `{"result": "saved"|"failed"|"deleted", "validations": {...}}`
+/// or `{"status": "ok"|"error", "message": ...}`. Turn failures into readable errors.
+fn check_result(v: serde_json::Value, ok: &[&str]) -> Result<serde_json::Value, ApiError> {
+    let outcome = v.get("result").or_else(|| v.get("status")).and_then(|r| r.as_str()).unwrap_or("");
+    if ok.contains(&outcome) {
+        return Ok(v);
+    }
+    let mut msgs: Vec<String> = Vec::new();
+    if let Some(vals) = v.get("validations").and_then(|x| x.as_object()) {
+        for (field, msg) in vals {
+            let field = field.rsplit('.').next().unwrap_or(field).replace('_', " ");
+            match msg {
+                serde_json::Value::Array(items) => {
+                    msgs.extend(items.iter().filter_map(|m| m.as_str()).map(|m| format!("{field}: {m}")))
+                }
+                other => msgs.push(format!("{field}: {}", other.as_str().unwrap_or(&other.to_string()))),
+            }
+        }
+    }
+    if let Some(m) = v.get("message").and_then(|m| m.as_str()) {
+        msgs.push(m.to_string());
+    }
+    if msgs.is_empty() {
+        msgs.push(format!("unexpected response {v}"));
+    }
+    Err(ApiError::Rejected(msgs.join("; ")))
+}
+
+fn uuid_path(uuid: &str) -> Result<&str, ApiError> {
+    let ok = uuid.len() == 36 && uuid.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
+    if ok { Ok(uuid) } else { Err(ApiError::Rejected(format!("invalid rule id {uuid}"))) }
+}
+
+/// Creates a rule and returns its uuid.
+pub async fn add_rule(client: &Client, fields: &RuleFields) -> Result<String, ApiError> {
+    let v = client.post("firewall/filter/addRule", &serde_json::json!({ "rule": fields })).await?;
+    let v = check_result(v, &["saved"])?;
+    v.get("uuid").and_then(|u| u.as_str()).map(str::to_string).ok_or_else(|| ApiError::Decode("no uuid returned".into()))
+}
+
+pub async fn set_rule(client: &Client, uuid: &str, fields: &RuleFields) -> Result<(), ApiError> {
+    let path = format!("firewall/filter/setRule/{}", uuid_path(uuid)?);
+    check_result(client.post(&path, &serde_json::json!({ "rule": fields })).await?, &["saved"]).map(|_| ())
+}
+
+pub async fn delete_rule(client: &Client, uuid: &str) -> Result<(), ApiError> {
+    let path = format!("firewall/filter/delRule/{}", uuid_path(uuid)?);
+    check_result(client.post(&path, &serde_json::json!({})).await?, &["deleted"]).map(|_| ())
+}
+
+pub async fn toggle_rule(client: &Client, uuid: &str, enabled: bool) -> Result<(), ApiError> {
+    let path = format!("firewall/filter/toggleRule/{}/{}", uuid_path(uuid)?, if enabled { 1 } else { 0 });
+    check_result(client.post(&path, &serde_json::json!({})).await?, &["Enabled", "Disabled", "saved"]).map(|_| ())
+}
+
+/// Moves `uuid` so it sits directly before `target` (both must be in the same priority group).
+pub async fn move_rule_before(client: &Client, uuid: &str, target: &str) -> Result<(), ApiError> {
+    let path = format!("firewall/filter/moveRuleBefore/{}/{}", uuid_path(uuid)?, uuid_path(target)?);
+    check_result(client.post(&path, &serde_json::json!({})).await?, &["ok"]).map(|_| ())
+}
+
+/// Reloads the packet filter so saved rule changes take effect.
+pub async fn apply_filter(client: &Client) -> Result<(), ApiError> {
+    let v: serde_json::Value = client.post("firewall/filter/apply", &serde_json::json!({})).await?;
+    let status = v.get("status").and_then(|s| s.as_str()).unwrap_or("");
+    if status.trim().eq_ignore_ascii_case("error") {
+        return Err(ApiError::Rejected("the firewall could not reload its rules".into()));
+    }
+    Ok(())
+}
+
+/// Newest entry in the firewall's configuration history (System › Configuration › History).
+pub async fn latest_backup(client: &Client) -> Result<Option<String>, ApiError> {
+    let v: serde_json::Value = client.get("core/backup/backups/this", &[]).await?;
+    Ok(v.get("items")
+        .and_then(|i| i.as_array())
+        .and_then(|items| items.first())
+        .and_then(|item| item.get("id"))
+        .and_then(|id| id.as_str())
+        .map(str::to_string))
+}
+
+/// Restores a configuration history entry and reloads the filter.
+pub async fn revert_to_backup(client: &Client, backup: &str) -> Result<(), ApiError> {
+    if !backup.starts_with("config-") || !backup.ends_with(".xml") || backup.contains('/') {
+        return Err(ApiError::Rejected(format!("invalid backup name {backup}")));
+    }
+    let v = client.post(&format!("core/backup/revertBackup/{backup}"), &serde_json::json!({})).await?;
+    check_result(v, &["reverted"])?;
+    apply_filter(client).await
+}
+
+/// Address choices for the rule editor: networks, interface addresses and aliases.
+pub async fn network_options(client: &Client) -> Result<serde_json::Value, ApiError> {
+    client.get("firewall/filter/listNetworkSelectOptions", &[]).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::normalize_url;
@@ -215,6 +322,20 @@ mod tests {
         assert_eq!(normalize_url("192.168.1.1/").unwrap(), "https://192.168.1.1");
         assert_eq!(normalize_url(" https://fw.lan:8443/ui/ ").unwrap(), "https://fw.lan:8443");
         assert_eq!(normalize_url("[fd00::1]:444").unwrap(), "https://[fd00::1]:444");
+    }
+
+    #[test]
+    fn reports_validation_messages() {
+        let v = serde_json::json!({"result": "failed", "validations": {"rule.source_net": "Invalid network"}});
+        let err = super::check_result(v, &["saved"]).unwrap_err().to_string();
+        assert!(err.contains("source net: Invalid network"), "{err}");
+        assert!(super::check_result(serde_json::json!({"result": "saved"}), &["saved"]).is_ok());
+    }
+
+    #[test]
+    fn rejects_bad_ids() {
+        assert!(super::uuid_path("../core/x").is_err());
+        assert!(super::uuid_path("00000000-0000-4000-8000-000000000001").is_ok());
     }
 
     #[test]

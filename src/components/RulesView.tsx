@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, errorMessage, type Firewall } from "../api";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, errorMessage, type ApplyReport, type Firewall, type NetworkOptions } from "../api";
 import {
   defaultFilter,
   DIRECTION_LABELS,
@@ -11,9 +11,28 @@ import {
   type RuleFilter,
   type Ruleset,
 } from "../rules";
-import { cellKey } from "../matrix";
-import { CloseIcon, RefreshIcon, SearchIcon } from "./Icons";
+import { cellKey, lostFirewallAccess } from "../matrix";
+import {
+  addRule,
+  deleteRule,
+  describeChange,
+  draftRows,
+  draftRuleset,
+  emptyDraft,
+  fieldsOf,
+  moveRule,
+  toggleRule,
+  updateRule,
+  type Draft,
+  type RuleFields,
+  type StagingContext,
+} from "../staging";
+import { CloseIcon, CopyIcon, EditIcon, GripIcon, PlusIcon, RefreshIcon, SearchIcon, TrashIcon } from "./Icons";
+import { RuleEditor } from "./RuleEditor";
 import { ZoneMatrix } from "./ZoneMatrix";
+
+type EditorState = { mode: "add" } | { mode: "edit" | "duplicate"; key: string };
+type DropTarget = { key: string; after: boolean; ok: boolean; reason?: string };
 
 const ACTIONS = ["pass", "block", "reject", "match"] as const;
 const SCOPE_GROUPS: { type: string; label: string }[] = [
@@ -29,12 +48,26 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<RuleFilter>(defaultFilter);
   const [selectedCell, setSelectedCell] = useState<string | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [editor, setEditor] = useState<EditorState | null>(null);
+  const [networks, setNetworks] = useState<NetworkOptions | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [reviewing, setReviewing] = useState(false);
+  const [applying, setApplying] = useState(false);
+  const [applyError, setApplyError] = useState<string | null>(null);
+  const [lastApply, setLastApply] = useState<ApplyReport | null>(null);
+  const [undoState, setUndoState] = useState<"idle" | "confirm" | "running" | "done">("idle");
+  const [drop, setDrop] = useState<DropTarget | null>(null);
+  const [dragKey, setDragKey] = useState<string | null>(null);
+  const tbodyRef = useRef<HTMLTableSectionElement>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      setRuleset(normalizeRuleset(await api.loadRuleset(firewall.id)));
+      const rs = normalizeRuleset(await api.loadRuleset(firewall.id));
+      setRuleset(rs);
+      setDraft(emptyDraft(rs));
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -45,13 +78,168 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
   useEffect(() => {
     setFilter(defaultFilter);
     setSelectedCell(null);
+    setLastApply(null);
+    setNetworks(null);
     void load();
   }, [load]);
 
-  const visible = useMemo(() => (ruleset ? filterRules(ruleset, filter) : []), [ruleset, filter]);
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(null), 5000);
+    return () => clearTimeout(t);
+  }, [notice]);
+
+  const ctx: StagingContext = useMemo(() => {
+    const labels = new Map<string, string>();
+    for (const section of Object.values(networks ?? {})) {
+      for (const [v, l] of Object.entries(section.items ?? {})) labels.set(v, l);
+    }
+    for (const i of ruleset?.interfaces ?? []) if (!labels.has(i.value)) labels.set(i.value, i.label);
+    return {
+      groupNames: new Set([
+        ...(ruleset?.groups ?? []).map((g) => g.name),
+        ...(ruleset?.interfaces ?? []).filter((i) => i.type === "group").map((i) => i.value),
+      ]),
+      labels,
+      interfaceLabels: new Map((ruleset?.interfaces ?? []).map((i) => [i.value, i.label])),
+      aliases: new Set([...Object.keys(networks?.aliases?.items ?? {}), ...(ruleset?.aliases ?? [])]),
+    };
+  }, [networks, ruleset]);
+
+  const working = useMemo(() => (ruleset && draft ? draftRuleset(ruleset, draft) : ruleset), [ruleset, draft]);
+  const gridSet = useMemo(
+    () => (ruleset && draft ? { ...ruleset, rules: draftRows(draft) } : ruleset),
+    [ruleset, draft],
+  );
+  const visible = useMemo(() => (gridSet ? filterRules(gridSet, filter) : []), [gridSet, filter]);
+  const pendingCount = draft?.changes.length ?? 0;
+  const ruleName = (ref: string) => {
+    const r = draft?.rows.find((x) => x.key === ref || x.uuid === ref);
+    return r?.description ? `"${r.description}"` : `rule ${r?.position ?? ""}`.trim();
+  };
+
+  const openEditor = (state: EditorState) => {
+    setEditor(state);
+    if (!networks) {
+      api.networkOptions(firewall.id).then(setNetworks, () => setNetworks({}));
+    }
+  };
+
+  const saveEditor = (fields: RuleFields) => {
+    if (!draft || !editor) return;
+    setDraft(editor.mode === "edit" ? updateRule(draft, editor.key, fields, ctx) : addRule(draft, fields, ctx));
+    setEditor(null);
+  };
+
+  const editorInitial = (): RuleFields => {
+    if (!editor || editor.mode === "add") {
+      const scope = filter.scope.startsWith("__") ? "" : filter.scope;
+      return { interface: scope } as RuleFields;
+    }
+    const r = draft?.rows.find((x) => x.key === editor.key);
+    if (!r) return {} as RuleFields;
+    const f = fieldsOf(r);
+    return editor.mode === "duplicate" ? { ...f, description: f.description ? `${f.description} (copy)` : "" } : f;
+  };
+
+  /* Drag and drop with pointer events, which behave the same in every desktop webview. */
+  const dropFor = (clientY: number, key: string): DropTarget | null => {
+    const rows = Array.from(tbodyRef.current?.querySelectorAll<HTMLTableRowElement>("tr[data-key]") ?? []);
+    for (const tr of rows) {
+      const rect = tr.getBoundingClientRect();
+      if (clientY < rect.bottom) {
+        const after = clientY > rect.top + rect.height / 2;
+        return checkDrop(key, tr.dataset.key!, after);
+      }
+    }
+    const last = rows[rows.length - 1];
+    return last ? checkDrop(key, last.dataset.key!, true) : null;
+  };
+
+  const resolveDrop = (key: string, targetKey: string, after: boolean) => {
+    if (!draft) return null;
+    if (!after) return { beforeKey: targetKey };
+    // Dropping below a row means "before whatever follows it" in the full rule order.
+    const idx = draft.rows.findIndex((r) => r.key === targetKey);
+    const next = draft.rows.slice(idx + 1).find((r) => r.key !== key && !r.pending?.includes("deleted"));
+    const target = draft.rows[idx];
+    const sameSection = next && !next.readOnly && moveRule(draft, key, next.key, ctx).ok;
+    if (sameSection) return { beforeKey: next!.key };
+    // Last in its section: only valid if the target row is in the dragged rule's section.
+    return target && moveRule(draft, key, target.key, ctx).ok ? { beforeKey: null } : { beforeKey: targetKey };
+  };
+
+  const checkDrop = (key: string, targetKey: string, after: boolean): DropTarget => {
+    if (!draft) return { key: targetKey, after, ok: false };
+    const r = resolveDrop(key, targetKey, after);
+    const res = r ? moveRule(draft, key, r.beforeKey, ctx) : { ok: false as const, reason: "" };
+    return { key: targetKey, after, ok: res.ok, reason: res.ok ? undefined : res.reason };
+  };
+
+  const startDrag = (e: React.PointerEvent, key: string) => {
+    e.preventDefault();
+    setDragKey(key);
+    const move = (ev: PointerEvent) => setDrop(dropFor(ev.clientY, key));
+    const up = (ev: PointerEvent) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      const target = dropFor(ev.clientY, key);
+      setDrop(null);
+      setDragKey(null);
+      if (!target || !draft || target.key === key) return;
+      if (!target.ok) {
+        if (target.reason) setNotice(target.reason);
+        return;
+      }
+      const r = resolveDrop(key, target.key, target.after);
+      if (!r) return;
+      setDraft((d) => {
+        if (!d) return d;
+        const res = moveRule(d, key, r.beforeKey, ctx);
+        return res.ok ? res.draft : d;
+      });
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+
+  const lockout = useMemo(
+    () => (reviewing && ruleset && working ? lostFirewallAccess(ruleset, working) : []),
+    [reviewing, ruleset, working],
+  );
+
+  const apply = async () => {
+    if (!draft) return;
+    setApplying(true);
+    setApplyError(null);
+    try {
+      const report = await api.applyChanges(firewall.id, draft.changes);
+      setReviewing(false);
+      setLastApply(report);
+      setUndoState("idle");
+      await load();
+    } catch (e) {
+      setApplyError(errorMessage(e));
+    } finally {
+      setApplying(false);
+    }
+  };
+
+  const undo = async () => {
+    if (!lastApply?.backup) return;
+    setUndoState("running");
+    try {
+      await api.undoApply(firewall.id, lastApply.backup);
+      setUndoState("done");
+      await load();
+    } catch (e) {
+      setUndoState("idle");
+      setError(errorMessage(e));
+    }
+  };
   const protocols = useMemo(
-    () => Array.from(new Set((ruleset?.rules ?? []).map((r) => r.protocol.toUpperCase()))).sort(),
-    [ruleset],
+    () => Array.from(new Set((gridSet?.rules ?? []).map((r) => r.protocol.toUpperCase()))).sort(),
+    [gridSet],
   );
   const set = <K extends keyof RuleFilter>(k: K, v: RuleFilter[K]) => setFilter((f) => ({ ...f, [k]: v }));
   const filtered = JSON.stringify(filter) !== JSON.stringify(defaultFilter);
@@ -77,20 +265,66 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
 
   return (
     <div className="workspace">
+      {lastApply && !lastApply.reachable && (
+        <div className="banner error-banner">
+          Changes were applied, but the app can no longer reach the firewall. If this computer was locked out,
+          sign in to OPNsense from another network and restore the previous configuration under System ›
+          Configuration › History{lastApply.backup ? ` (${lastApply.backup})` : ""}.
+        </div>
+      )}
+      {lastApply && lastApply.reachable && (
+        <div className="banner ok-banner">
+          {undoState === "done" ? (
+            <span>The previous configuration was restored.</span>
+          ) : (
+            <span>
+              Applied {lastApply.applied} change{lastApply.applied === 1 ? "" : "s"}. The firewall is still reachable.
+            </span>
+          )}
+          <span className="spacer" />
+          {lastApply.backup && undoState === "idle" && (
+            <button className="link" onClick={() => setUndoState("confirm")}>
+              Undo last apply
+            </button>
+          )}
+          {undoState === "confirm" && (
+            <span className="confirm">
+              Restore the whole configuration from before this apply?
+              <button className="btn danger" onClick={undo}>
+                Restore
+              </button>
+              <button className="btn" onClick={() => setUndoState("idle")}>
+                Cancel
+              </button>
+            </span>
+          )}
+          {undoState === "running" && <span className="muted">Restoring…</span>}
+          <button className="icon-btn" onClick={() => setLastApply(null)} aria-label="Dismiss">
+            <CloseIcon />
+          </button>
+        </div>
+      )}
       <section className="card">
         <header className="card-head">
           <h3>Zone matrix</h3>
           <span className="muted hint">Click a cell to see its rules</span>
           <span className="spacer" />
-          <button className="icon-btn" onClick={load} disabled={loading} title="Reload from firewall" aria-label="Reload from firewall">
+          {pendingCount > 0 && <span className="tag pending-tag">Showing unapplied changes</span>}
+          <button
+            className="icon-btn"
+            onClick={load}
+            disabled={loading || pendingCount > 0}
+            title={pendingCount ? "Apply or discard your changes before reloading" : "Reload from firewall"}
+            aria-label="Reload from firewall"
+          >
             <span className={loading ? "spin" : undefined}>
               <RefreshIcon />
             </span>
           </button>
         </header>
-        {ruleset ? (
+        {working ? (
           <ZoneMatrix
-            ruleset={ruleset}
+            ruleset={working}
             selected={selectedCell}
             onSelect={(cell, from, to) => {
               const key = cellKey(from.id, to.id);
@@ -116,7 +350,7 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
             </span>
           )}
           <span className="muted hint">
-            {ruleset ? `${visible.length} of ${ruleset.rules.length}` : ""}
+            {working ? `${visible.filter((r) => !r.pending?.includes("deleted")).length} of ${working.rules.length}` : ""}
           </span>
           <span className="spacer" />
           <label className="toggle">
@@ -132,6 +366,9 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
               Clear filters
             </button>
           )}
+          <button className="btn primary small" onClick={() => openEditor({ mode: "add" })} disabled={!ruleset}>
+            <PlusIcon /> Add rule
+          </button>
         </header>
 
         <div className="toolbar">
@@ -215,6 +452,7 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
           <table className="grid">
             <thead>
               <tr>
+                <th className="grip-col" aria-label="Reorder" />
                 <th className="num">#</th>
                 <th>Action</th>
                 <th>Description</th>
@@ -225,15 +463,26 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
                 <th>Source</th>
                 <th>Destination</th>
                 <th>Category</th>
+                <th className="actions-col" aria-label="Actions" />
               </tr>
             </thead>
-            <tbody>
+            <tbody ref={tbodyRef} className={dragKey ? "dragging" : undefined}>
               {visible.map((r) => (
-                <RuleRow key={r.key} rule={r} />
+                <RuleRow
+                  key={r.key}
+                  rule={r}
+                  dragging={dragKey === r.key}
+                  drop={drop?.key === r.key ? drop : null}
+                  onGrab={(e) => startDrag(e, r.key)}
+                  onEdit={() => openEditor({ mode: "edit", key: r.key })}
+                  onDuplicate={() => openEditor({ mode: "duplicate", key: r.key })}
+                  onToggle={() => draft && setDraft(toggleRule(draft, r.key, ctx))}
+                  onDelete={() => draft && setDraft(deleteRule(draft, r.key))}
+                />
               ))}
               {ruleset && !visible.length && (
                 <tr>
-                  <td colSpan={10} className="empty-row">
+                  <td colSpan={12} className="empty-row">
                     {filter.onlyKeys && filter.onlyKeys.keys.length === 0
                       ? "No rule matches this traffic, so OPNsense's default block applies."
                       : "No rules match these filters."}
@@ -243,27 +492,130 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
             </tbody>
           </table>
         </div>
+
+        {pendingCount > 0 && (
+          <div className="pending-bar">
+            <span className="pending-dot" />
+            <b>
+              {pendingCount} unapplied change{pendingCount === 1 ? "" : "s"}
+            </b>
+            <span className="muted">The matrix above already shows the result.</span>
+            <span className="spacer" />
+            <button className="btn" onClick={() => ruleset && setDraft(emptyDraft(ruleset))}>
+              Discard
+            </button>
+            <button className="btn primary" onClick={() => (setApplyError(null), setReviewing(true))}>
+              Review and apply
+            </button>
+          </div>
+        )}
       </section>
+
+      {notice && <div className="toast">{notice}</div>}
+
+      {editor && ruleset && (
+        <RuleEditor
+          title={editor.mode === "add" ? "Add rule" : editor.mode === "duplicate" ? "Duplicate rule" : "Edit rule"}
+          initial={editorInitial()}
+          interfaces={ruleset.interfaces}
+          networks={networks}
+          onCancel={() => setEditor(null)}
+          onSave={saveEditor}
+        />
+      )}
+
+      {reviewing && draft && (
+        <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="review-title">
+          <div className="dialog">
+            <h2 id="review-title">Apply {pendingCount} change{pendingCount === 1 ? "" : "s"}?</h2>
+            <ol className="change-list">
+              {draft.changes.map((c, i) => (
+                <li key={i}>{describeChange(c, ruleName)}</li>
+              ))}
+            </ol>
+            {lockout.length > 0 && (
+              <div className="warning">
+                <b>Check you won't lock yourself out.</b> After this change,{" "}
+                {lockout.map((z) => z.label).join(", ")} will no longer be fully allowed to reach the firewall. If
+                this computer is connected through {lockout.length === 1 ? "that zone" : "one of those zones"}, the app
+                and the web interface may stop working.
+              </div>
+            )}
+            <p className="muted">
+              The firewall saves a copy of its current configuration first, so you can undo this apply afterwards.
+            </p>
+            {applyError && <p className="error">{applyError}</p>}
+            <div className="actions">
+              <button className="btn" onClick={() => setReviewing(false)} disabled={applying}>
+                Cancel
+              </button>
+              <button className={`btn ${lockout.length ? "danger" : "primary"}`} onClick={apply} disabled={applying}>
+                {applying ? "Applying…" : lockout.length ? "Apply anyway" : "Apply"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
-function RuleRow({ rule }: { rule: Rule }) {
-  const cls = [!rule.enabled && "disabled", rule.readOnly && "automatic"].filter(Boolean).join(" ");
+interface RowProps {
+  rule: Rule;
+  dragging: boolean;
+  drop: DropTarget | null;
+  onGrab: (e: React.PointerEvent) => void;
+  onEdit: () => void;
+  onDuplicate: () => void;
+  onToggle: () => void;
+  onDelete: () => void;
+}
+
+function RuleRow({ rule, dragging, drop, onGrab, onEdit, onDuplicate, onToggle, onDelete }: RowProps) {
+  const pending = rule.pending ?? [];
+  const deleted = pending.includes("deleted");
+  const editable = !rule.readOnly && !deleted;
+  const cls = [
+    !rule.enabled && "disabled",
+    rule.readOnly && "automatic",
+    deleted && "deleted",
+    pending.length > 0 && !deleted && "changed",
+    dragging && "dragging-row",
+    drop && (drop.ok ? (drop.after ? "drop-after" : "drop-before") : "drop-invalid"),
+  ]
+    .filter(Boolean)
+    .join(" ");
   return (
-    <tr className={cls} title={rule.readOnly ? "Automatic rule, managed by OPNsense" : undefined}>
-      <td className="num">{rule.position}</td>
+    <tr
+      className={cls}
+      data-key={rule.key}
+      title={rule.readOnly ? "Automatic rule, managed by OPNsense" : undefined}
+      onDoubleClick={editable ? onEdit : undefined}
+    >
+      <td className="grip-col">
+        {editable && (
+          <span className="grip" onPointerDown={onGrab} title="Drag to reorder" aria-label="Drag to reorder">
+            <GripIcon />
+          </span>
+        )}
+      </td>
+      <td className="num">{deleted ? "" : rule.position}</td>
       <td>
         <span className={`pill action-${rule.action}`}>{rule.action}</span>
       </td>
       <td className="descr">
         {rule.description || <span className="muted">No description</span>}
+        {pending.includes("new") && <span className="tag pending-tag">new</span>}
+        {pending.includes("edited") && <span className="tag pending-tag">edited</span>}
+        {pending.includes("moved") && <span className="tag pending-tag">moved</span>}
+        {pending.includes("toggled") && <span className="tag pending-tag">{rule.enabled ? "enabling" : "disabling"}</span>}
+        {deleted && <span className="tag pending-tag">deleting</span>}
         {!rule.quick && <span className="tag" title="Not quick: later rules can override this one">late</span>}
-        {!rule.enabled && <span className="tag">disabled</span>}
+        {!rule.enabled && !pending.includes("toggled") && <span className="tag">disabled</span>}
         {rule.readOnly && <span className="tag">automatic</span>}
         {rule.log && <span className="tag">log</span>}
       </td>
-      <td>
+      <td className="ifs">
         {rule.interfaces.length ? (
           <>
             {rule.interfaceNot && <span className="not">not </span>}
@@ -288,6 +640,25 @@ function RuleRow({ rule }: { rule: Rule }) {
             {c}
           </span>
         ))}
+      </td>
+      <td className="actions-col">
+        {editable && (
+          <span className="row-actions">
+            <label className="switch" title={rule.enabled ? "Disable rule" : "Enable rule"}>
+              <input type="checkbox" checked={rule.enabled} onChange={onToggle} aria-label="Enabled" />
+              <i />
+            </label>
+            <button className="icon-btn" onClick={onEdit} title="Edit" aria-label="Edit rule">
+              <EditIcon />
+            </button>
+            <button className="icon-btn" onClick={onDuplicate} title="Duplicate" aria-label="Duplicate rule">
+              <CopyIcon />
+            </button>
+            <button className="icon-btn danger-hover" onClick={onDelete} title="Delete" aria-label="Delete rule">
+              <TrashIcon />
+            </button>
+          </span>
+        )}
       </td>
     </tr>
   );

@@ -9,8 +9,8 @@ A cross-platform desktop app (macOS, Windows, Linux) for managing OPNsense firew
 | Step | Scope | State |
 | --- | --- | --- |
 | 1 | App foundation, multi-firewall manager, API-key onboarding, secure key storage, CI builds | Done |
-| 2 | Unifi-style zone matrix, plus a rules list with filtering by interface/zone, group, alias, action, protocol | In progress |
-| 3 | Create, edit, delete, toggle and drag-and-drop reorder rules, applied with automatic rollback | Planned |
+| 2 | Unifi-style zone matrix, plus a rules list with filtering by interface/zone, group, alias, action, protocol | Done |
+| 3 | Create, edit, delete, toggle and drag-and-drop reorder rules; staged changes with lockout warning and undo | In progress |
 | 4 | Aliases, interface groups (zones), NAT, signed installers | Planned |
 
 ## How API keys are stored
@@ -51,6 +51,8 @@ Code layout:
 
 - `src/` - React + TypeScript UI
 - `src/rules.ts` - rule model and grid filtering (mirrors OPNsense's interface/floating/group logic)
+- `src/staging.ts` - unapplied rule changes, kept locally until Apply
+- `src-tauri/src/changes.rs` - applies a batch of changes, rolling back if one fails
 - `src/matrix.ts` - zone matrix: which zone may reach which, derived from the rules
 - `src-tauri/src/opnsense.rs` - OPNsense API client
 - `src-tauri/src/secrets.rs` - OS keychain storage

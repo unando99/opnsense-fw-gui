@@ -38,7 +38,20 @@ export interface RawRuleset {
   categories: Record<string, unknown>[];
 }
 
+export interface ApplyReport {
+  backup: string | null;
+  applied: number;
+  reachable: boolean;
+}
+
+/** `listNetworkSelectOptions`: `{ networks: {label, items: {value: label}}, aliases: {...} }`. */
+export type NetworkOptions = Record<string, { label?: string; items?: Record<string, string> }>;
+
 export const api = {
+  applyChanges: (id: string, changes: import("./staging").Change[]) =>
+    invoke<ApplyReport>("apply_changes", { id, changes }),
+  undoApply: (id: string, backup: string) => invoke<void>("undo_apply", { id, backup }),
+  networkOptions: (id: string) => invoke<NetworkOptions>("network_options", { id }),
   loadRuleset: (id: string) => invoke<RawRuleset>("load_ruleset", { id }),
   listFirewalls: () => invoke<Firewall[]>("list_firewalls"),
   saveFirewall: (input: FirewallInput) => invoke<Firewall>("save_firewall", { input }),
