@@ -5,6 +5,7 @@ import { EditIcon, PlugIcon, PlusIcon, ShieldIcon, TrashIcon } from "./component
 import { pendingKey, ResourceView, type PendingState } from "./components/ResourceView";
 import { RulesView } from "./components/RulesView";
 import type { ResourceKind } from "./resources";
+import { applyTheme, loadTheme, type ThemeChoice } from "./theme";
 import "./App.css";
 
 type DialogState = { mode: "closed" } | { mode: "add" } | { mode: "edit"; firewall: Firewall };
@@ -14,6 +15,11 @@ export default function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [dialog, setDialog] = useState<DialogState>({ mode: "closed" });
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [theme, setTheme] = useState<ThemeChoice>(loadTheme);
+  const pickTheme = (t: ThemeChoice) => {
+    setTheme(t);
+    applyTheme(t);
+  };
 
   async function refresh(selectId?: string) {
     try {
@@ -60,6 +66,13 @@ export default function App() {
           ))}
         </ul>
         {loadError && <p className="error pad">{loadError}</p>}
+        <div className="theme-switch" role="radiogroup" aria-label="Theme">
+          {(["system", "light", "dark"] as const).map((t) => (
+            <button key={t} role="radio" aria-checked={theme === t} className={theme === t ? "on" : undefined} onClick={() => pickTheme(t)}>
+              {t === "system" ? "System" : t === "light" ? "Light" : "Dark"}
+            </button>
+          ))}
+        </div>
       </aside>
 
       <main>

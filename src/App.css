@@ -45,8 +45,9 @@
   color-scheme: light;
 }
 
+/* Theme: follows the system unless the user picks light or dark (data-theme on <html>). */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --accent: #ff6a1a;
     --accent-hover: #ff7f3a;
     --accent-soft: rgb(255 106 26 / 0.14);
@@ -78,6 +79,38 @@
     --shadow: none;
     color-scheme: dark;
   }
+}
+:root[data-theme="dark"] {
+  --accent: #ff6a1a;
+  --accent-hover: #ff7f3a;
+  --accent-soft: rgb(255 106 26 / 0.14);
+  --accent-text: #1a1a1a;
+
+  --nav-bg: #161718;
+  --nav-hover: #222426;
+  --nav-active: #2b2e31;
+
+  --bg: #1b1d20;
+  --panel: #222529;
+  --border: #2f3338;
+  --border-strong: #3c4148;
+  --text: #e6e8eb;
+  --muted: #9aa1ab;
+  --hover: #2a2e33;
+  --row-alt: #25282c;
+
+  --pass: #34c06b;
+  --block: #f05252;
+  --reject: #f0a33a;
+  --match: #7d93f5;
+  --mixed: #f0a33a;
+
+  --ok: #34c06b;
+  --error: #ff7b7b;
+  --warn-bg: #3a2c15;
+  --warn-text: #f5c56b;
+  --shadow: none;
+  color-scheme: dark;
 }
 
 * { box-sizing: border-box; }
@@ -466,3 +499,12 @@ td.self { background: repeating-linear-gradient(135deg, var(--hover) 0 4px, tran
 .warn-text { color: var(--warn-text); }
 .confirm-list { margin: 0; padding-left: 20px; line-height: 1.6; display: flex; flex-direction: column; gap: 6px; }
 @media (max-width: 720px) { .zone-setup { grid-template-columns: 1fr; } }
+
+/* Theme switch at the bottom of the sidebar */
+.theme-switch { margin: auto 12px 12px; display: flex; padding: 2px; border-radius: 7px; background: var(--nav-hover); }
+.theme-switch button {
+  flex: 1; height: 24px; border: none; border-radius: 5px; background: transparent; color: rgb(255 255 255 / 0.6);
+  font-size: 11.5px; font-weight: 600; cursor: pointer;
+}
+.theme-switch button:hover { color: #fff; }
+.theme-switch button.on { background: var(--nav-active); color: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 0.3); }
