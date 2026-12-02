@@ -49,6 +49,8 @@
           "/usr/share/metainfo/com.opnsensefwgui.app.metainfo.xml": "linux/com.opnsensefwgui.app.metainfo.xml"
         }
       }
-    }
+    },
+    "license": "MIT",
+    "licenseFile": "../LICENSE"
   }
 }

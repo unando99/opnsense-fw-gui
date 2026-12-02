@@ -70,3 +70,7 @@ Code layout:
 - `src-tauri/src/lib.rs` - commands exposed to the UI
 
 CI builds installers for all three platforms on every pull request (see the Actions tab, under artifacts). They are unsigned for now.
+
+## License
+
+[MIT](LICENSE)
