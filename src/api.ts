@@ -84,6 +84,7 @@ export const api = {
     invoke<ApplyReport>("apply_changes", { id, changes }),
   undoApply: (id: string, backup: string) => invoke<void>("undo_apply", { id, backup }),
   networkOptions: (id: string) => invoke<NetworkOptions>("network_options", { id }),
+  latestRelease: () => invoke<{ version: string; url: string }>("latest_release"),
   ruleTemplate: (id: string) => invoke<Record<string, unknown>>("rule_template", { id }),
   backupList: (id: string) => invoke<{ items?: Backup[] }>("backup_list", { id }),
   backupDownload: (id: string, backup: string) => invoke<string>("backup_download", { id, backup }),

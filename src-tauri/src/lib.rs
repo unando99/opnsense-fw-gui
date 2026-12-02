@@ -2,6 +2,7 @@ mod changes;
 mod error;
 mod files;
 mod opnsense;
+mod release;
 mod resources;
 mod secrets;
 mod store;
@@ -313,7 +314,8 @@ pub fn run() {
             backup_delete,
             backup_restore,
             files::save_text_file,
-            files::open_text_file
+            files::open_text_file,
+            release::latest_release
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

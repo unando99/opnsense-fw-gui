@@ -2,13 +2,26 @@ import { useCallback, useEffect, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
-import { errorMessage } from "../api";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { api, errorMessage } from "../api";
+
+/** True when version `a` is newer than `b` (dotted numbers). */
+export function isNewer(a: string, b: string): boolean {
+  const pa = a.split(".").map((n) => parseInt(n, 10) || 0);
+  const pb = b.split(".").map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) > (pb[i] ?? 0);
+  }
+  return false;
+}
 
 type State =
   | { kind: "idle" }
   | { kind: "checking" }
   | { kind: "current" }
   | { kind: "available"; update: Update }
+  /** A newer release exists but can't be installed from here (no signed update for it). */
+  | { kind: "manual"; version: string; url: string }
   | { kind: "installing"; percent: number | null }
   | { kind: "error"; message: string };
 
@@ -23,13 +36,23 @@ export function UpdateCheck() {
 
   const run = useCallback(async (quiet: boolean) => {
     setState({ kind: "checking" });
+    let failure: unknown = null;
     try {
       const update = await check();
-      setState(update ? { kind: "available", update } : { kind: "current" });
+      if (update) return setState({ kind: "available", update });
     } catch (e) {
-      // On start, stay quiet about network problems; the button reports them.
-      setState(quiet ? { kind: "idle" } : { kind: "error", message: errorMessage(e) });
+      failure = e;
     }
+    // No signed update to install: see whether GitHub has a newer release to download by hand.
+    try {
+      const [current, latest] = await Promise.all([getVersion(), api.latestRelease()]);
+      if (isNewer(latest.version, current)) return setState({ kind: "manual", ...latest });
+      return setState({ kind: "current" });
+    } catch (e) {
+      failure ??= e;
+    }
+    // On start, stay quiet about network problems; the button reports them.
+    setState(quiet ? { kind: "idle" } : { kind: "error", message: errorMessage(failure) });
   }, []);
 
   useEffect(() => {
@@ -63,6 +86,14 @@ export function UpdateCheck() {
           {state.update.body && <span className="update-notes">{state.update.body}</span>}
           <button className="btn primary small" onClick={() => void install(state.update)}>
             Install and restart
+          </button>
+        </>
+      ) : state.kind === "manual" ? (
+        <>
+          <b>Version {state.version} is available</b>
+          <span className="update-notes">Download and install it to update. Your firewalls and settings are kept.</span>
+          <button className="btn primary small" onClick={() => void openUrl(state.url)}>
+            Download
           </button>
         </>
       ) : state.kind === "installing" ? (
