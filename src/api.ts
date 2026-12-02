@@ -31,7 +31,15 @@ export function errorMessage(e: unknown): string {
   return String(e);
 }
 
+export interface RawRuleset {
+  rules: Record<string, unknown>[];
+  interfaces: Record<string, { items?: { value: string; label: string; type: "floating" | "group" | "interface" | "any" }[] }>;
+  groups: Record<string, unknown>[];
+  categories: Record<string, unknown>[];
+}
+
 export const api = {
+  loadRuleset: (id: string) => invoke<RawRuleset>("load_ruleset", { id }),
   listFirewalls: () => invoke<Firewall[]>("list_firewalls"),
   saveFirewall: (input: FirewallInput) => invoke<Firewall>("save_firewall", { input }),
   removeFirewall: (id: string) => invoke<void>("remove_firewall", { id }),

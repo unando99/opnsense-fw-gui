@@ -8,8 +8,8 @@ A cross-platform desktop app (macOS, Windows, Linux) for managing OPNsense firew
 
 | Step | Scope | State |
 | --- | --- | --- |
-| 1 | App foundation, multi-firewall manager, API-key onboarding, secure key storage, CI builds | In progress |
-| 2 | Rules grid with filtering by interface/zone, group, alias, action, protocol | Planned |
+| 1 | App foundation, multi-firewall manager, API-key onboarding, secure key storage, CI builds | Done |
+| 2 | Rules grid with filtering by interface/zone, group, alias, action, protocol | In progress |
 | 3 | Create, edit, delete, toggle and drag-and-drop reorder rules, applied with automatic rollback | Planned |
 | 4 | Aliases, interface groups (zones), NAT, signed installers | Planned |
 
@@ -43,12 +43,14 @@ Prerequisites: Node.js 22+, Rust (stable), and the [Tauri system dependencies](h
 npm install
 npm run tauri dev     # run the app with hot reload
 npm run tauri build   # build installers into src-tauri/target/release/bundle
+npm test              # UI unit tests
 cd src-tauri && cargo test
 ```
 
 Code layout:
 
 - `src/` - React + TypeScript UI
+- `src/rules.ts` - rule model and grid filtering (mirrors OPNsense's interface/floating/group logic)
 - `src-tauri/src/opnsense.rs` - OPNsense API client
 - `src-tauri/src/secrets.rs` - OS keychain storage
 - `src-tauri/src/store.rs` - non-secret firewall profiles

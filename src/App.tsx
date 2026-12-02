@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, errorMessage, type ConnectionReport, type Firewall } from "./api";
 import { FirewallDialog } from "./components/FirewallDialog";
+import { RulesView } from "./components/RulesView";
 import "./App.css";
 
 type DialogState = { mode: "closed" } | { mode: "add" } | { mode: "edit"; firewall: Firewall };
@@ -155,13 +156,11 @@ function FirewallDetails({
 
       {status === "error" && <p className="error">{message}</p>}
       {report && (
-        <p className="ok">
-          Connected. {report.ruleCount} firewall rules and {report.aliasCount} aliases visible.
-        </p>
+        <p className="ok small">Connected. {report.aliasCount} aliases visible.</p>
       )}
       {firewall.allowInsecureTls && <p className="warning">Certificate checks are off for this firewall.</p>}
 
-      <div className="placeholder">The rules grid arrives in the next step.</div>
+      <RulesView firewall={firewall} />
     </section>
   );
 }
