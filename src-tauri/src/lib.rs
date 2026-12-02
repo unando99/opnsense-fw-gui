@@ -4,7 +4,7 @@ mod secrets;
 mod store;
 
 use error::{AppError, AppResult};
-use opnsense::{Client, ConnectionReport};
+use opnsense::{Client, ConnectionReport, Ruleset};
 use secrets::ApiCredentials;
 use serde::Deserialize;
 use std::sync::Mutex;
@@ -65,6 +65,13 @@ async fn test_firewall(id: String, store: tauri::State<'_, StoreState>) -> AppRe
 }
 
 #[tauri::command]
+async fn load_ruleset(id: String, store: tauri::State<'_, StoreState>) -> AppResult<Ruleset> {
+    let fw = store.lock().unwrap().get(&id)?;
+    let client = Client::for_firewall(&fw, secrets::load(&fw.id)?)?;
+    Ok(opnsense::load_ruleset(&client).await?)
+}
+
+#[tauri::command]
 fn save_firewall(input: FirewallInput, store: tauri::State<'_, StoreState>) -> AppResult<Firewall> {
     let name = input.name.trim().to_string();
     if name.is_empty() {
@@ -114,6 +121,7 @@ pub fn run() {
             list_firewalls,
             test_new_connection,
             test_firewall,
+            load_ruleset,
             save_firewall,
             remove_firewall
         ])

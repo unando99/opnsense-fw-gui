@@ -50,6 +50,9 @@ jobs:
       - name: Type-check and build the UI
         run: npm run build
 
+      - name: UI tests
+        run: npm test
+
       - name: Rust lint
         working-directory: src-tauri
         run: cargo clippy --all-targets -- -D warnings

@@ -90,7 +90,6 @@ impl Client {
     }
 
     /// POST `/api/<path>` with a JSON body and decode the JSON response.
-    #[allow(dead_code)] // used by rule editing in a later step
     pub async fn post<B: Serialize, T: DeserializeOwned>(&self, path: &str, body: &B) -> Result<T, ApiError> {
         let req = self.http.post(format!("{}/api/{path}", self.base)).json(body);
         self.send(path, req).await
@@ -141,6 +140,13 @@ fn classify_transport_error(e: reqwest::Error) -> ApiError {
 struct SearchResponse {
     #[serde(default)]
     total: u64,
+    #[serde(default)]
+    rows: Vec<serde_json::Value>,
+}
+
+/// Search parameters. OPNsense reads paging from the POST body, so searches are POSTed.
+fn search_body(row_count: i64) -> serde_json::Value {
+    serde_json::json!({ "current": 1, "rowCount": row_count, "searchPhrase": "" })
 }
 
 #[derive(Debug, Serialize)]
@@ -154,10 +160,50 @@ pub struct ConnectionReport {
 /// Checks that the firewall is reachable, the key is valid, and the key's user can
 /// read the firewall rule and alias APIs this app depends on.
 pub async fn test_connection(client: &Client) -> Result<ConnectionReport, ApiError> {
-    let page = [("current", "1"), ("rowCount", "1")];
-    let rules: SearchResponse = client.get("firewall/filter/searchRule", &page).await?;
-    let aliases: SearchResponse = client.get("firewall/alias/searchItem", &page).await?;
-    Ok(ConnectionReport { rule_count: rules.total, alias_count: aliases.total })
+    let body = search_body(1);
+    let (rules, aliases) = tokio::join!(
+        client.post::<_, SearchResponse>("firewall/filter/searchRule", &body),
+        client.post::<_, SearchResponse>("firewall/alias/searchItem", &body),
+    );
+    Ok(ConnectionReport { rule_count: rules?.total, alias_count: aliases?.total })
+}
+
+/// Everything the rules grid needs. Rule rows are passed through as OPNsense returns
+/// them so the UI can show fields this app doesn't model yet.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Ruleset {
+    pub rules: Vec<serde_json::Value>,
+    /// Output of `getInterfaceList`: floating, groups, interfaces and "any" sections.
+    pub interfaces: serde_json::Value,
+    /// Interface groups with their members, so selecting an interface can include
+    /// rules on groups it belongs to. Empty if the key can't read groups.
+    pub groups: Vec<serde_json::Value>,
+    pub categories: Vec<serde_json::Value>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct CategoryList {
+    #[serde(default)]
+    rows: Vec<serde_json::Value>,
+}
+
+/// Loads all rules (including automatic and legacy rules) plus the lookups used for filtering.
+pub async fn load_ruleset(client: &Client) -> Result<Ruleset, ApiError> {
+    let all = search_body(-1);
+    let (rules, interfaces, groups, categories) = tokio::join!(
+        client.post::<_, SearchResponse>("firewall/filter/searchRule", &all),
+        client.get::<serde_json::Value>("firewall/filter/getInterfaceList", &[]),
+        client.post::<_, SearchResponse>("firewall/group/searchItem", &all),
+        client.get::<CategoryList>("firewall/filter/listCategories", &[]),
+    );
+    Ok(Ruleset {
+        rules: rules?.rows,
+        interfaces: interfaces?,
+        // Groups and categories only enrich filtering, so a missing privilege isn't fatal.
+        groups: groups.map(|g| g.rows).unwrap_or_default(),
+        categories: categories.map(|c| c.rows).unwrap_or_default(),
+    })
 }
 
 #[cfg(test)]

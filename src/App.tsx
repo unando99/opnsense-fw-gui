@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { api, errorMessage, type ConnectionReport, type Firewall } from "./api";
 import { FirewallDialog } from "./components/FirewallDialog";
+import { EditIcon, PlugIcon, PlusIcon, ShieldIcon, TrashIcon } from "./components/Icons";
+import { RulesView } from "./components/RulesView";
 import "./App.css";
 
 type DialogState = { mode: "closed" } | { mode: "add" } | { mode: "edit"; firewall: Firewall };
@@ -31,10 +33,18 @@ export default function App() {
   return (
     <div className="layout">
       <aside className="sidebar">
-        <div className="sidebar-header">
-          <h1>Firewalls</h1>
-          <button onClick={() => setDialog({ mode: "add" })} title="Add a firewall" aria-label="Add a firewall">
-            +
+        <div className="brand">
+          <span className="brand-mark">
+            <ShieldIcon />
+          </span>
+          <span>
+            OPNsense <b>Rules</b>
+          </span>
+        </div>
+        <div className="sidebar-section">
+          <span>Firewalls</span>
+          <button className="icon-btn on-dark" onClick={() => setDialog({ mode: "add" })} title="Add a firewall" aria-label="Add a firewall">
+            <PlusIcon />
           </button>
         </div>
         <ul>
@@ -42,12 +52,12 @@ export default function App() {
             <li key={fw.id}>
               <button className={fw.id === selectedId ? "fw active" : "fw"} onClick={() => setSelectedId(fw.id)}>
                 <span className="fw-name">{fw.name}</span>
-                <span className="fw-url">{fw.url}</span>
+                <span className="fw-url">{fw.url.replace(/^https:\/\//, "")}</span>
               </button>
             </li>
           ))}
         </ul>
-        {loadError && <p className="error">{loadError}</p>}
+        {loadError && <p className="error pad">{loadError}</p>}
       </aside>
 
       <main>
@@ -62,7 +72,7 @@ export default function App() {
           <div className="empty">
             <h2>Add your first firewall</h2>
             <p>Connect to an OPNsense firewall with an API key to manage its rules.</p>
-            <button onClick={() => setDialog({ mode: "add" })}>Add a firewall</button>
+            <button className="btn primary" onClick={() => setDialog({ mode: "add" })}>Add a firewall</button>
           </div>
         )}
       </main>
@@ -122,46 +132,49 @@ function FirewallDetails({
     }
   }
 
+  const state = status === "testing" ? "testing" : status === "error" ? "error" : report ? "ok" : "testing";
   return (
     <section className="details">
-      <header>
-        <div>
+      <header className="page-head">
+        <div className="title">
           <h2>{firewall.name}</h2>
-          <p className="muted">{firewall.url}</p>
+          <span className={`status status-${state}`}>
+            <i />
+            {state === "ok" ? "Connected" : state === "error" ? "Connection problem" : "Checking…"}
+          </span>
+          <span className="muted url">{firewall.url}</span>
+          {firewall.allowInsecureTls && (
+            <span className="tag warn" title="Certificate checks are off for this firewall">
+              self-signed
+            </span>
+          )}
         </div>
-        <div className="actions">
-          <button className="secondary" onClick={test} disabled={status === "testing"}>
-            {status === "testing" ? "Testing…" : "Test connection"}
+        <div className="head-actions">
+          <button className="icon-btn" onClick={test} disabled={status === "testing"} title="Test connection" aria-label="Test connection">
+            <PlugIcon />
           </button>
-          <button className="secondary" onClick={onEdit}>
-            Edit
+          <button className="icon-btn" onClick={onEdit} title="Edit firewall" aria-label="Edit firewall">
+            <EditIcon />
           </button>
           {confirmRemove ? (
-            <>
-              <button className="danger" onClick={remove}>
-                Remove and delete key
+            <span className="confirm">
+              Remove and delete its key?
+              <button className="btn danger" onClick={remove}>
+                Remove
               </button>
-              <button className="secondary" onClick={() => setConfirmRemove(false)}>
-                Keep
+              <button className="btn" onClick={() => setConfirmRemove(false)}>
+                Cancel
               </button>
-            </>
+            </span>
           ) : (
-            <button className="secondary" onClick={() => setConfirmRemove(true)}>
-              Remove
+            <button className="icon-btn" onClick={() => setConfirmRemove(true)} title="Remove firewall" aria-label="Remove firewall">
+              <TrashIcon />
             </button>
           )}
         </div>
       </header>
-
-      {status === "error" && <p className="error">{message}</p>}
-      {report && (
-        <p className="ok">
-          Connected. {report.ruleCount} firewall rules and {report.aliasCount} aliases visible.
-        </p>
-      )}
-      {firewall.allowInsecureTls && <p className="warning">Certificate checks are off for this firewall.</p>}
-
-      <div className="placeholder">The rules grid arrives in the next step.</div>
+      {status === "error" && <p className="banner error-banner">{message}</p>}
+      <RulesView firewall={firewall} />
     </section>
   );
 }
