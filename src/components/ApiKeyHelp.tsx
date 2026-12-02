@@ -10,7 +10,7 @@ export function ApiKeyHelp() {
         </li>
         <li>
           Under <b>Privileges</b>, add the <b>Firewall</b> entries this app manages: rules, aliases, groups, NAT and
-          categories (search for “Firewall”), plus <b>Interfaces: Groups</b> for zones and{" "}
+          categories (search for “Firewall”), plus <b>Interfaces: Groups</b> for zones, <b>Status: Interfaces</b> so the matrix can see each zone's subnets, and{" "}
           <b>System: Configuration: History</b> so the app can take a backup and undo. Avoid <b>All pages</b>, which
           grants full admin rights.
         </li>

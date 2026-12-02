@@ -51,7 +51,7 @@ Connections must use HTTPS. For firewalls that use OPNsense's default self-signe
 ## Creating an API key in OPNsense
 
 1. Go to **System › Access › Users** and add a user for this app (tick **Generate a scrambled password**).
-2. Under **Privileges**, add the **Firewall** privileges for rules, aliases, groups, NAT and categories, plus **Interfaces: Groups** and **System: Configuration: History** (for undo). Avoid **All pages**.
+2. Under **Privileges**, add the **Firewall** privileges for rules, aliases, groups, NAT and categories, plus **Interfaces: Groups**, **Status: Interfaces** (zone subnets for the matrix) and **System: Configuration: History** (for undo). Avoid **All pages**.
 3. Save, edit the user again and click **+** under **API keys**. OPNsense downloads `apikey.txt`.
 4. In the app, click **+** next to Firewalls, then **Load apikey.txt**.
 

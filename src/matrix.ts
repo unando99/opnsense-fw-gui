@@ -13,7 +13,23 @@
  * This is a summary, not a packet simulator: outbound (direction "out") rules, non-quick
  * rules, "match" rules and aliases we can't resolve are treated conservatively.
  */
+import { aliasResolver, allPrivate, coverage, interfaceSubnets, parseCidr, type Cidr, type Resolved } from "./netaddr";
 import type { InterfaceGroup, InterfaceOption, Rule, Ruleset } from "./rules";
+
+/** Looks up what an address value (alias, network or host) contains. */
+export interface AddressContext {
+  knownIfs: Set<string>;
+  isAlias: (value: string) => boolean;
+  resolve: (value: string) => Resolved | null;
+  /** Interface id → its networks, from the firewall's interface overview. */
+  subnets: Map<string, Cidr[]>;
+}
+
+/** A zone's networks, or none when any member's networks are unknown. */
+function zoneNets(zone: Zone, ctx: AddressContext): Cidr[] {
+  if (!zone.members.length || !zone.members.every((m) => ctx.subnets.has(m))) return [];
+  return zone.members.flatMap((m) => ctx.subnets.get(m)!);
+}
 
 export const FIREWALL_ZONE = "__firewall";
 
@@ -84,33 +100,48 @@ function interfaceMatch(rule: Rule, zone: Zone, groups: InterfaceGroup[]): Match
 }
 
 /** Does a source/destination field cover the whole zone, part of it, or none? */
-function addressMatch(
-  values: string[],
-  not: boolean,
-  zone: Zone,
-  aliasValues: string[],
-  knownIfs: Set<string>,
-): Match {
+function addressMatch(values: string[], not: boolean, zone: Zone, ctx: AddressContext): Match {
   if (values.includes("any")) return not ? "none" : "all";
   const firewall = zone.kind === "firewall";
   let all = false;
   let some = false;
+  let noneKnown = true; // every value is known not to touch the zone
   for (const v of values) {
-    if (v === "(self)" || (v.endsWith("ip") && knownIfs.has(v.slice(0, -2)))) {
+    if (v === "(self)" || (v.endsWith("ip") && ctx.knownIfs.has(v.slice(0, -2)))) {
       // An interface address or "This Firewall" means the firewall itself.
       if (firewall) {
         if (v === "(self)") all = true;
         else some = true;
+        noneKnown = false;
       }
-    } else if (zone.members.includes(v)) {
-      all = true;
-    } else if (aliasValues.includes(v) || /[./:]/.test(v)) {
-      // Aliases, hosts and subnets may or may not fall in this zone.
-      some = true;
+      continue;
     }
+    if (zone.members.includes(v)) {
+      all = true;
+      noneKnown = false;
+      continue;
+    }
+    if (ctx.knownIfs.has(v)) continue; // another interface's network
+    const resolved = ctx.resolve(v);
+    if (!resolved) {
+      if (ctx.isAlias(v) || /[./:]/.test(v)) {
+        some = true; // a hostname, range or alias we can't see into
+        noneKnown = false;
+      }
+      continue;
+    }
+    let c: ReturnType<typeof coverage>;
+    if (zone.internet) c = allPrivate(resolved) ? "none" : "unknown";
+    else if (firewall) c = resolved.complete && resolved.cidrs.length === 0 ? "none" : "unknown";
+    else c = coverage(resolved, zoneNets(zone, ctx));
+    if (c === "all") all = true;
+    if (c === "some" || c === "unknown") some = true;
+    if (c !== "none") noneKnown = false;
   }
   if (not) {
     if (all) return "none";
+    // Everything is excluded except what the list names; if it names nothing in this zone, the zone matches in full.
+    if (noneKnown) return "all";
     // "Not private networks" style rules are how internet access is usually written:
     // everything they exclude is local, so the internet side matches in full.
     if (zone.internet && !values.some((v) => zone.members.includes(v))) return "all";
@@ -124,13 +155,13 @@ function combine(...parts: Match[]): Match {
   return parts.every((p) => p === "all") ? "all" : "some";
 }
 
-function ruleMatch(rule: Rule, from: Zone, to: Zone, groups: InterfaceGroup[], knownIfs: Set<string>): Match {
+function ruleMatch(rule: Rule, from: Zone, to: Zone, groups: InterfaceGroup[], ctx: AddressContext): Match {
   if (!rule.enabled) return "none";
   const protocolAll = rule.protocol.toLowerCase() === "any" && !rule.source.port && !rule.destination.port;
   return combine(
     interfaceMatch(rule, from, groups),
-    addressMatch(rule.source.values, rule.source.not, from, rule.source.aliases, knownIfs),
-    addressMatch(rule.destination.values, rule.destination.not, to, rule.destination.aliases, knownIfs),
+    addressMatch(rule.source.values, rule.source.not, from, ctx),
+    addressMatch(rule.destination.values, rule.destination.not, to, ctx),
     protocolAll && rule.quick ? "all" : "some",
   );
 }
@@ -140,7 +171,7 @@ export function computeCell(
   from: Zone,
   to: Zone,
   groups: InterfaceGroup[],
-  knownIfs: Set<string>,
+  ctx: AddressContext,
 ): Cell {
   const exceptions: Rule[] = [];
   for (const rule of rules) {
@@ -149,7 +180,7 @@ export function computeCell(
     // OPNsense's automatic rules (default deny, IPv6 ICMP, anti-lockout, ...) apply everywhere
     // and would show up as exceptions in every cell, so the matrix shows your own rules only.
     if (rule.readOnly) continue;
-    const m = ruleMatch(rule, from, to, groups, knownIfs);
+    const m = ruleMatch(rule, from, to, groups, ctx);
     if (m === "none") continue;
     if (m === "all") {
       return {
@@ -174,13 +205,13 @@ function computeZoneCell(
   from: Zone,
   to: Zone,
   groups: InterfaceGroup[],
-  knownIfs: Set<string>,
+  ctx: AddressContext,
 ): Cell {
-  if (from.members.length <= 1) return computeCell(rules, from, to, groups, knownIfs);
+  if (from.members.length <= 1) return computeCell(rules, from, to, groups, ctx);
   const parts = from.members
     .filter((m) => !(to.kind === "interface" && to.id === m))
-    .map((m) => computeCell(rules, { ...from, id: m, members: [m], kind: "interface" }, to, groups, knownIfs));
-  if (!parts.length) return computeCell(rules, from, to, groups, knownIfs);
+    .map((m) => computeCell(rules, { ...from, id: m, members: [m], kind: "interface" }, to, groups, ctx));
+  if (!parts.length) return computeCell(rules, from, to, groups, ctx);
   const uniq = <T,>(xs: T[], key: (x: T) => string) => [...new Map(xs.map((x) => [key(x), x])).values()];
   const verdicts = new Set(parts.map((p) => p.verdict));
   const deciding = parts.map((p) => p.decidingRule).filter((r): r is Rule => !!r);
@@ -204,16 +235,29 @@ export interface Matrix {
 export const cellKey = (from: string, to: string) => `${from}→${to}`;
 
 export function buildMatrix(rs: Ruleset): Matrix {
+  const subnets = interfaceSubnets(rs.interfaceInfo ?? []);
   const sources = buildZones(rs.interfaces, rs.groups);
   const firewall: Zone = { id: FIREWALL_ZONE, label: "This Firewall", members: [], kind: "firewall" };
   const destinations = [...sources, firewall];
   const knownIfs = new Set(rs.interfaces.filter((i) => i.type === "interface").map((i) => i.value));
+  const fromAlias = aliasResolver(rs.aliasItems ?? [], subnets);
+  const aliasNames = new Set([...rs.aliases, ...(rs.aliasItems ?? []).map((a) => String(a.name ?? ""))]);
+  const ctx: AddressContext = {
+    knownIfs,
+    subnets,
+    isAlias: (v) => aliasNames.has(v),
+    resolve: (v) => {
+      const cidr = parseCidr(v);
+      if (cidr) return { cidrs: [cidr], complete: true };
+      return aliasNames.has(v) || v.startsWith("__") ? fromAlias(v) : null;
+    },
+  };
   const cells = new Map<string, Cell>();
   for (const from of sources) {
     for (const to of destinations) {
       // Traffic within a single interface stays on its own network and never crosses the firewall.
       if (from.id === to.id && from.kind === "interface") continue;
-      cells.set(cellKey(from.id, to.id), computeZoneCell(rs.rules, from, to, rs.groups, knownIfs));
+      cells.set(cellKey(from.id, to.id), computeZoneCell(rs.rules, from, to, rs.groups, ctx));
     }
   }
   return { sources, destinations, cells };
