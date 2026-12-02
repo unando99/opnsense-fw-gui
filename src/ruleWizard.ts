@@ -191,3 +191,108 @@ export function summary(c: WizardChoices, name: (v: string) => string): string {
   const where = c.on ? `arriving on ${name(c.on)}` : "on any interface (floating)";
   return `${verb} ${c.traffic === "all" ? "all " : ""}${ip} ${traffic} from ${endpointName(c.from, name)} to ${endpointName(c.to, name)}, ${where}.`;
 }
+
+/* ---------- grouped pickers ---------- */
+
+export type IfKind = "Zones" | "Interfaces" | "VLANs" | "VPN" | "Internet";
+export const IF_KINDS: IfKind[] = ["Zones", "Interfaces", "VLANs", "VPN", "Internet"];
+
+const VPN_DEVICE = /^(wg|ovpn|tun|tap|ipsec|enc|gif|gre|zt)/i;
+const VPN_NAME = /\b(vpn|wireguard|wg\d*|openvpn|ipsec|tailscale|zerotier|mullvad)\b/i;
+
+/** Sorts an interface or group into the kind of network it is, using its device name where known. */
+export function interfaceKind(rs: Ruleset, value: string, label: string, type: string): IfKind {
+  const info = (rs.interfaceInfo ?? []).find((r) => String(r.identifier ?? r.if ?? "") === value);
+  const device = String(info?.device ?? info?.if ?? "");
+  if (["openvpn", "wireguard", "enc0", "ipsec"].includes(value) || VPN_DEVICE.test(device) || VPN_NAME.test(label.replace(/_/g, " "))) {
+    return "VPN";
+  }
+  if (type === "group") return "Zones";
+  if (value === "wan" || /^wan\d*$/i.test(value) || /\bwan\b/i.test(label.replace(/_/g, " "))) return "Internet";
+  const tag = info?.vlan_tag ?? info?.vlan;
+  if ((tag !== undefined && tag !== null && String(tag) !== "" && String(tag) !== "0") || /vlan|\.\d+$/i.test(device) || /vlan/i.test(label)) {
+    return "VLANs";
+  }
+  return "Interfaces";
+}
+
+export interface OptionGroup {
+  label: string;
+  options: { value: string; label: string }[];
+}
+
+/** Zones and interfaces, grouped by kind, in a fixed order. */
+export function groupedInterfaces(rs: Ruleset): OptionGroup[] {
+  const groups = new Map<IfKind, { value: string; label: string }[]>();
+  for (const i of rs.interfaces) {
+    if (i.type !== "interface" && i.type !== "group") continue;
+    const kind = interfaceKind(rs, i.value, i.label, i.type);
+    groups.set(kind, [...(groups.get(kind) ?? []), { value: i.value, label: i.label }]);
+  }
+  return IF_KINDS.filter((k) => groups.has(k)).map((k) => ({
+    label: k,
+    options: groups.get(k)!.sort((a, b) => a.label.localeCompare(b.label)),
+  }));
+}
+
+const NET_GROUP: Record<IfKind, string> = {
+  Zones: "Zone networks",
+  Interfaces: "Interface networks",
+  VLANs: "VLAN networks",
+  VPN: "VPN networks",
+  Internet: "WAN networks",
+};
+
+const ALIAS_KIND: [RegExp, string][] = [
+  [/^host/i, "Host aliases"],
+  [/^network(group)?$/i, "Network aliases"],
+  [/^(url|urltable)/i, "URL list aliases"],
+  [/^geoip/i, "GeoIP aliases"],
+];
+
+/**
+ * Address choices for a source or destination: each interface's network and
+ * address, grouped like the interface list, then aliases by type. Port aliases
+ * are left out because they aren't addresses.
+ */
+export function groupedAddresses(rs: Ruleset, networks: Record<string, { items?: Record<string, string> }> | null): OptionGroup[] {
+  const nets = networks?.networks?.items ?? {};
+  const byIf = new Map(rs.interfaces.map((i) => [i.value, i]));
+  const buckets = new Map<string, { value: string; label: string }[]>();
+  const put = (group: string, value: string, label: string) => buckets.set(group, [...(buckets.get(group) ?? []), { value, label }]);
+  for (const [value, label] of Object.entries(nets)) {
+    if (value === "any" || value === "(self)") continue;
+    const own = byIf.get(value);
+    const base = !own && value.endsWith("ip") ? byIf.get(value.slice(0, -2)) : undefined;
+    const i = own ?? base;
+    if (!i) {
+      put("Other networks", value, label);
+      continue;
+    }
+    const kind = interfaceKind(rs, i.value, i.label, i.type);
+    put(own ? NET_GROUP[kind] : "Firewall addresses", value, label);
+  }
+  const types = new Map((rs.aliasItems ?? []).map((a) => [String(a.name ?? ""), String(a["%type"] ?? a.type ?? "")]));
+  for (const [value, label] of Object.entries(networks?.aliases?.items ?? {})) {
+    const t = types.get(value) ?? "";
+    if (/^port/i.test(t)) continue;
+    put(ALIAS_KIND.find(([re]) => re.test(t))?.[1] ?? "Other aliases", value, label);
+  }
+  const order = [
+    "Zone networks",
+    "Interface networks",
+    "VLAN networks",
+    "VPN networks",
+    "WAN networks",
+    "Firewall addresses",
+    "Other networks",
+    "Host aliases",
+    "Network aliases",
+    "URL list aliases",
+    "GeoIP aliases",
+    "Other aliases",
+  ];
+  return order
+    .filter((g) => buckets.has(g))
+    .map((g) => ({ label: g, options: buckets.get(g)!.sort((a, b) => a.label.localeCompare(b.label)) }));
+}

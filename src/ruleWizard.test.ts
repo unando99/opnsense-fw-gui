@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Ruleset } from "./rules";
-import { buildRule, defaultChoices, privateAliases, suggestDescription, summary } from "./ruleWizard";
+import { buildRule, defaultChoices, groupedAddresses, groupedInterfaces, privateAliases, suggestDescription, summary } from "./ruleWizard";
 
 const rs: Ruleset = {
   rules: [],
@@ -65,5 +65,51 @@ describe("rule wizard", () => {
     const c = { ...defaultChoices(""), from: { kind: "any" as const }, to: { kind: "zone" as const, value: "opt1" }, traffic: "ssh" };
     expect(summary(c, name)).toBe("Allow IPv4 SSH from anywhere to IoT, on any interface (floating).");
     expect(suggestDescription(c, name)).toBe("Allow SSH to IoT");
+  });
+});
+
+describe("grouped pickers", () => {
+  const rs2: Ruleset = {
+    ...rs,
+    interfaces: [
+      ...rs.interfaces,
+      { value: "wan", label: "WAN", type: "interface" },
+      { value: "opt3", label: "Mullvad_VLAN", type: "interface" },
+      { value: "opt4", label: "Kids", type: "interface" },
+      { value: "opt5", label: "WG_Home", type: "interface" },
+      { value: "wireguard", label: "WireGuard (Group)", type: "group" },
+    ],
+    interfaceInfo: [
+      { identifier: "opt4", device: "vlan0.40" },
+      { identifier: "opt5", device: "wg0" },
+    ],
+    aliasItems: [...(rs.aliasItems ?? []), { name: "ssh_ports", type: "port", content: "22" }],
+  };
+
+  it("sorts interfaces into kinds", () => {
+    const g = Object.fromEntries(groupedInterfaces(rs2).map((x) => [x.label, x.options.map((o) => o.label)]));
+    expect(g).toEqual({
+      Zones: ["IoT_zone"],
+      Interfaces: ["Cams", "IoT", "LAN"],
+      VLANs: ["Kids"],
+      VPN: ["Mullvad_VLAN", "WG_Home", "WireGuard (Group)"],
+      Internet: ["WAN"],
+    });
+  });
+
+  it("groups addresses and leaves out port aliases", () => {
+    const nets = {
+      networks: { items: { any: "any", lan: "LAN net", lanip: "LAN address", opt4: "Kids net", opt5: "WG_Home net" } },
+      aliases: { items: { RFC1918: "RFC1918", web: "web", ssh_ports: "ssh_ports" } },
+    };
+    const g = Object.fromEntries(groupedAddresses(rs2, nets).map((x) => [x.label, x.options.map((o) => o.value)]));
+    expect(g).toEqual({
+      "Interface networks": ["lan"],
+      "VLAN networks": ["opt4"],
+      "VPN networks": ["opt5"],
+      "Firewall addresses": ["lanip"],
+      "Host aliases": ["web"],
+      "Network aliases": ["RFC1918"],
+    });
   });
 });

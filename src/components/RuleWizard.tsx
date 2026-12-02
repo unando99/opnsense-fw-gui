@@ -4,6 +4,8 @@ import type { Ruleset } from "../rules";
 import {
   buildRule,
   defaultChoices,
+  groupedAddresses,
+  groupedInterfaces,
   privateAliases,
   suggestDescription,
   summary,
@@ -13,6 +15,7 @@ import {
   type WizardChoices,
 } from "../ruleWizard";
 import type { RuleFields } from "../staging";
+import { useDraggable } from "./useDraggable";
 import { CloseIcon } from "./Icons";
 
 interface Props {
@@ -101,6 +104,7 @@ function Choice(props: { on: boolean; label: string; sub?: string; tip: string; 
 }
 
 export function RuleWizard({ ruleset, networks, initialOn, name, onCancel, onFinish, onAdvanced }: Props) {
+  const drag = useDraggable();
   const zones = useMemo(
     () =>
       ruleset.interfaces
@@ -133,22 +137,14 @@ export function RuleWizard({ ruleset, networks, initialOn, name, onCancel, onFin
   const setFrom = (from: Endpoint) =>
     setC((cur) => ({ ...cur, from, on: !onTouched && from.kind === "zone" ? from.value : cur.on }));
 
-  const addressChoices = useMemo(() => {
-    const out: { value: string; label: string }[] = [];
-    for (const section of ["networks", "aliases"]) {
-      for (const [value, label] of Object.entries(networks?.[section]?.items ?? {})) {
-        out.push({ value, label: section === "aliases" ? `${label} (alias)` : label });
-      }
-    }
-    return out;
-  }, [networks]);
+  const ifGroups = useMemo(() => groupedInterfaces(ruleset), [ruleset]);
+  const addrGroups = useMemo(() => groupedAddresses(ruleset, networks), [ruleset, networks]);
+  const knownAddr = useMemo(() => new Set(addrGroups.flatMap((g) => g.options.map((o) => o.value))), [addrGroups]);
+  // Sides where the person chose to type an address instead of picking one.
+  const [typed, setTyped] = useState<Record<string, boolean>>({});
 
   const built = buildRule(ruleset, c, internetAlias || null, name);
   const idx = STEPS.indexOf(step);
-  const zoneLabel = (v: string) => {
-    const z = zones.find((x) => x.value === v);
-    return z ? `${z.label}${z.type === "group" ? " (zone)" : ""}` : v;
-  };
 
   const stepProblem = (): string | null => {
     if (step === "From") {
@@ -174,10 +170,14 @@ export function RuleWizard({ ruleset, networks, initialOn, name, onCancel, onFin
       <option value="" disabled>
         Choose…
       </option>
-      {zones.map((z) => (
-        <option key={z.value} value={z.value}>
-          {zoneLabel(z.value)}
-        </option>
+      {ifGroups.map((g) => (
+        <optgroup key={g.label} label={g.label}>
+          {g.options.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </optgroup>
       ))}
     </select>
   );
@@ -271,26 +271,51 @@ export function RuleWizard({ ruleset, networks, initialOn, name, onCancel, onFin
           </label>
         )}
         {ep.kind === "address" && (
-          <label className="field">
-            <span>
-              Address <Tip text="Start typing to pick a network or alias, or enter an IP or CIDR such as 10.0.20.0/24." />
-            </span>
-            <input
-              list="wizard-addresses"
-              value={ep.value}
-              onChange={(e) => setEp({ kind: "address", value: e.target.value })}
-              placeholder="192.168.1.10, 10.0.20.0/24 or an alias"
-              spellCheck={false}
-              autoFocus
-            />
-            <datalist id="wizard-addresses">
-              {addressChoices.map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
+          <>
+            <label className="field">
+              <span>
+                Address{" "}
+                <Tip text="Pick a network, a firewall address or an alias, grouped by type. Choose “Type an address” to enter an IP or a network like 10.0.20.0/24." />
+              </span>
+              <select
+                value={typed[side] || (ep.value && !knownAddr.has(ep.value)) ? "__typed" : ep.value}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setTyped((cur) => ({ ...cur, [side]: v === "__typed" }));
+                  setEp({ kind: "address", value: v === "__typed" ? "" : v });
+                }}
+              >
+                <option value="" disabled>
+                  Choose…
                 </option>
-              ))}
-            </datalist>
-          </label>
+                <option value="__typed">Type an address…</option>
+                {addrGroups.map((g) => (
+                  <optgroup key={g.label} label={g.label}>
+                    {g.options.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            </label>
+            {(typed[side] || (ep.value && !knownAddr.has(ep.value))) && (
+              <label className="field">
+                <span>
+                  IP or network{" "}
+                  <Tip text="One IP like 192.168.1.10, or a network in CIDR form like 10.0.20.0/24. You can also type an alias name." />
+                </span>
+                <input
+                  value={ep.value}
+                  onChange={(e) => setEp({ kind: "address", value: e.target.value })}
+                  placeholder="192.168.1.10 or 10.0.20.0/24"
+                  spellCheck={false}
+                  autoFocus
+                />
+              </label>
+            )}
+          </>
         )}
         {ep.kind === "internet" && privates.length > 0 && (
           <label className="field">
@@ -322,10 +347,14 @@ export function RuleWizard({ ruleset, networks, initialOn, name, onCancel, onFin
               }}
             >
               <option value="">Every interface (floating)</option>
-              {zones.map((z) => (
-                <option key={z.value} value={z.value}>
-                  {zoneLabel(z.value)}
-                </option>
+              {ifGroups.map((g) => (
+                <optgroup key={g.label} label={g.label}>
+                  {g.options.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </optgroup>
               ))}
             </select>
             {c.from.kind === "zone" && c.on && c.on !== c.from.value && (
@@ -345,12 +374,13 @@ export function RuleWizard({ ruleset, networks, initialOn, name, onCancel, onFin
     <div className="overlay" role="dialog" aria-modal="true" aria-label="New rule">
       <div
         className="dialog wizard rule-wizard"
+        style={drag.style}
         onMouseOver={tooltip.show}
         onFocus={tooltip.show}
         onMouseLeave={tooltip.hide}
         onBlur={tooltip.hide}
       >
-        <header className="wizard-head">
+        <header className="wizard-head drag-handle" {...drag.handleProps}>
           <div>
             <h3>New rule</h3>
             <ol className="steps">
