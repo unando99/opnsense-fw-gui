@@ -4,14 +4,36 @@ A cross-platform desktop app (macOS, Windows, Linux) for managing OPNsense firew
 
 > Requires the latest OPNsense release. Older releases don't expose every firewall feature through the API.
 
-## Status
+![Zone matrix and rules](docs/screenshots/overview.png)
 
-| Step | Scope | State |
-| --- | --- | --- |
-| 1 | App foundation, multi-firewall manager, API-key onboarding, secure key storage, CI builds | Done |
-| 2 | Unifi-style zone matrix, plus a rules list with filtering by interface/zone, group, alias, action, protocol | Done |
-| 3 | Create, edit, delete, toggle and drag-and-drop reorder rules; staged changes with lockout warning and undo | In progress |
-| 4 | Aliases, interface groups (zones), NAT, signed installers | Planned |
+## Features
+
+- **Zone matrix**: a Unifi-style grid of which zone may reach which, worked out from your actual rules. Click a cell to see the rules behind it.
+- **Rules**: filter by zone, interface, action, protocol, alias or category; add, edit, duplicate, delete, enable/disable; drag to reorder.
+- **Safe apply**: changes are staged and shown in the matrix first. Review warns if a change would cut this app off from the firewall, a config backup is taken before applying, and Undo restores it.
+- **Aliases, zones (interface groups) and NAT** (port forward, outbound, one-to-one).
+- **Zone setup wizard**: turns per-VLAN interfaces into zones and merges the rules they share, without changing what's allowed.
+- **CSV export and import**: export your rules (for example to have an LLM review them), then import a corrected file and confirm each change before it's staged.
+- **Several firewalls**, each with its own API key stored in the OS keychain.
+- Light, dark or follow-system theme.
+
+| | |
+| --- | --- |
+| ![Review before apply](docs/screenshots/review-apply.png) | ![Zone setup wizard](docs/screenshots/zone-setup.png) |
+| ![CSV import](docs/screenshots/csv-import.png) | ![Aliases](docs/screenshots/aliases.png) |
+| ![Port forward editor](docs/screenshots/port-forward.png) | ![Dark theme](docs/screenshots/overview-dark.png) |
+
+Screenshots use example data.
+
+## Installing
+
+Each merge to `main` publishes a [release](../../releases/latest). On Fedora or other RPM systems:
+
+```sh
+sudo dnf install https://github.com/unando99/opnsense-fw-gui/releases/latest/download/opnsense-rules.x86_64.rpm
+```
+
+On Debian or Ubuntu, download `opnsense-rules_amd64.deb` from the release and run `sudo apt install ./opnsense-rules_amd64.deb`. The macOS and Windows installers aren't code-signed yet, so the OS will warn the first time you open them.
 
 ## How API keys are stored
 
@@ -29,7 +51,7 @@ Connections must use HTTPS. For firewalls that use OPNsense's default self-signe
 ## Creating an API key in OPNsense
 
 1. Go to **System › Access › Users** and add a user for this app (tick **Generate a scrambled password**).
-2. Under **Privileges**, add the **Firewall** privileges for rules, aliases, groups, NAT and categories. Avoid **All pages**.
+2. Under **Privileges**, add the **Firewall** privileges for rules, aliases, groups, NAT and categories, plus **Interfaces: Groups** and **System: Configuration: History** (for undo). Avoid **All pages**.
 3. Save, edit the user again and click **+** under **API keys**. OPNsense downloads `apikey.txt`.
 4. In the app, click **+** next to Firewalls, then **Load apikey.txt**.
 
@@ -60,3 +82,7 @@ Code layout:
 - `src-tauri/src/lib.rs` - commands exposed to the UI
 
 CI builds installers for all three platforms on every pull request (see the Actions tab, under artifacts). They are unsigned for now.
+
+## License
+
+[MIT](LICENSE)

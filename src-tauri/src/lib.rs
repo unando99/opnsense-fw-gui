@@ -1,11 +1,14 @@
 mod changes;
 mod error;
+mod files;
 mod opnsense;
+mod resources;
 mod secrets;
 mod store;
 
 use error::{AppError, AppResult};
 use opnsense::{Client, ConnectionReport, Ruleset};
+use resources::Resource;
 use secrets::ApiCredentials;
 use serde::Deserialize;
 use std::sync::Mutex;
@@ -104,6 +107,94 @@ async fn network_options(id: String, store: tauri::State<'_, StoreState>) -> App
     Ok(opnsense::network_options(&client).await?)
 }
 
+/// Rows of an aliases, zones or NAT list.
+#[tauri::command]
+async fn resource_search(id: String, resource: Resource, store: tauri::State<'_, StoreState>) -> AppResult<Vec<serde_json::Value>> {
+    let client = client_for(&id, &store)?;
+    Ok(resources::search(&client, resource).await?)
+}
+
+/// One item with its option lists; no uuid gives defaults for a new item.
+#[tauri::command]
+async fn resource_get(
+    id: String,
+    resource: Resource,
+    uuid: Option<String>,
+    store: tauri::State<'_, StoreState>,
+) -> AppResult<serde_json::Value> {
+    let client = client_for(&id, &store)?;
+    Ok(resources::get(&client, resource, uuid.as_deref()).await?)
+}
+
+#[tauri::command]
+async fn resource_save(
+    id: String,
+    resource: Resource,
+    uuid: Option<String>,
+    fields: serde_json::Map<String, serde_json::Value>,
+    store: tauri::State<'_, StoreState>,
+) -> AppResult<String> {
+    let client = client_for(&id, &store)?;
+    Ok(resources::save(&client, resource, uuid.as_deref(), fields).await?)
+}
+
+#[tauri::command]
+async fn resource_delete(id: String, resource: Resource, uuid: String, store: tauri::State<'_, StoreState>) -> AppResult<()> {
+    let client = client_for(&id, &store)?;
+    Ok(resources::delete(&client, resource, &uuid).await?)
+}
+
+#[tauri::command]
+async fn resource_toggle(
+    id: String,
+    resource: Resource,
+    uuid: String,
+    enabled: bool,
+    store: tauri::State<'_, StoreState>,
+) -> AppResult<()> {
+    let client = client_for(&id, &store)?;
+    Ok(resources::toggle(&client, resource, &uuid, enabled).await?)
+}
+
+#[tauri::command]
+async fn resource_move(
+    id: String,
+    resource: Resource,
+    uuid: String,
+    before: String,
+    store: tauri::State<'_, StoreState>,
+) -> AppResult<()> {
+    let client = client_for(&id, &store)?;
+    Ok(resources::move_before(&client, resource, &uuid, &before).await?)
+}
+
+/// Makes saved changes to a list take effect.
+#[tauri::command]
+async fn resource_apply(id: String, resource: Resource, store: tauri::State<'_, StoreState>) -> AppResult<()> {
+    let client = client_for(&id, &store)?;
+    Ok(resources::apply(&client, resource).await?)
+}
+
+/// Newest configuration history entry, recorded before the first edit so it can be undone.
+#[tauri::command]
+async fn config_checkpoint(id: String, store: tauri::State<'_, StoreState>) -> AppResult<Option<String>> {
+    let client = client_for(&id, &store)?;
+    Ok(opnsense::latest_backup(&client).await?)
+}
+
+/// Restores a configuration history entry and re-applies the given list.
+#[tauri::command]
+async fn resource_revert(
+    id: String,
+    resource: Resource,
+    backup: String,
+    store: tauri::State<'_, StoreState>,
+) -> AppResult<()> {
+    let client = client_for(&id, &store)?;
+    opnsense::revert_to_backup(&client, &backup).await?;
+    Ok(resources::apply(&client, resource).await?)
+}
+
 #[tauri::command]
 fn save_firewall(input: FirewallInput, store: tauri::State<'_, StoreState>) -> AppResult<Firewall> {
     let name = input.name.trim().to_string();
@@ -144,6 +235,7 @@ fn remove_firewall(id: String, store: tauri::State<'_, StoreState>) -> AppResult
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let dir = app.path().app_config_dir()?;
             let store = Store::open(dir.join("firewalls.json"))?;
@@ -159,7 +251,18 @@ pub fn run() {
             undo_apply,
             network_options,
             save_firewall,
-            remove_firewall
+            remove_firewall,
+            resource_search,
+            resource_get,
+            resource_save,
+            resource_delete,
+            resource_toggle,
+            resource_move,
+            resource_apply,
+            config_checkpoint,
+            resource_revert,
+            files::save_text_file,
+            files::open_text_file
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -2,7 +2,10 @@ import { useEffect, useState } from "react";
 import { api, errorMessage, type ConnectionReport, type Firewall } from "./api";
 import { FirewallDialog } from "./components/FirewallDialog";
 import { EditIcon, PlugIcon, PlusIcon, ShieldIcon, TrashIcon } from "./components/Icons";
+import { pendingKey, ResourceView, type PendingState } from "./components/ResourceView";
 import { RulesView } from "./components/RulesView";
+import type { ResourceKind } from "./resources";
+import { applyTheme, loadTheme, type ThemeChoice } from "./theme";
 import "./App.css";
 
 type DialogState = { mode: "closed" } | { mode: "add" } | { mode: "edit"; firewall: Firewall };
@@ -12,6 +15,11 @@ export default function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [dialog, setDialog] = useState<DialogState>({ mode: "closed" });
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [theme, setTheme] = useState<ThemeChoice>(loadTheme);
+  const pickTheme = (t: ThemeChoice) => {
+    setTheme(t);
+    applyTheme(t);
+  };
 
   async function refresh(selectId?: string) {
     try {
@@ -58,6 +66,13 @@ export default function App() {
           ))}
         </ul>
         {loadError && <p className="error pad">{loadError}</p>}
+        <div className="theme-switch" role="radiogroup" aria-label="Theme">
+          {(["system", "light", "dark"] as const).map((t) => (
+            <button key={t} role="radio" aria-checked={theme === t} className={theme === t ? "on" : undefined} onClick={() => pickTheme(t)}>
+              {t === "system" ? "System" : t === "light" ? "Light" : "Dark"}
+            </button>
+          ))}
+        </div>
       </aside>
 
       <main>
@@ -104,6 +119,9 @@ function FirewallDetails({
   const [status, setStatus] = useState<"idle" | "testing" | "error">("idle");
   const [message, setMessage] = useState("");
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const [tab, setTab] = useState<Tab>("rules");
+  const [natKind, setNatKind] = useState<ResourceKind>("portForward");
+  const [pending, setPending] = useState<Record<string, PendingState | undefined>>({});
 
   async function test() {
     setStatus("testing");
@@ -174,7 +192,57 @@ function FirewallDetails({
         </div>
       </header>
       {status === "error" && <p className="banner error-banner">{message}</p>}
-      <RulesView firewall={firewall} />
+      <nav className="tabs" role="tablist">
+        {TABS.map((t) => {
+          const p = t.id !== "rules" && pending[TAB_PENDING[t.id]];
+          return (
+            <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? "on" : undefined} onClick={() => setTab(t.id)}>
+              {t.label}
+              {p && !p.applied && p.count > 0 && <i className="tab-dot" title="Changes not applied yet" />}
+            </button>
+          );
+        })}
+      </nav>
+      {tab === "rules" && <RulesView firewall={firewall} />}
+      {tab !== "rules" && (() => {
+        const kind: ResourceKind = tab === "aliases" ? "alias" : tab === "zones" ? "group" : natKind;
+        const key = pendingKey(kind);
+        return (
+          <div className="workspace">
+            <ResourceView
+              firewall={firewall}
+              kind={kind}
+              pending={pending[key]}
+              setPending={(p) => setPending((cur) => ({ ...cur, [key]: p }))}
+              headerExtra={
+                tab === "nat" && (
+                  <div className="segmented" role="tablist" aria-label="NAT type">
+                    {NAT_KINDS.map((n) => (
+                      <button key={n.kind} className={natKind === n.kind ? "on" : undefined} onClick={() => setNatKind(n.kind)}>
+                        {n.label}
+                      </button>
+                    ))}
+                  </div>
+                )
+              }
+            />
+          </div>
+        );
+      })()}
     </section>
   );
 }
+
+type Tab = "rules" | "aliases" | "zones" | "nat";
+const TABS: { id: Tab; label: string }[] = [
+  { id: "rules", label: "Rules" },
+  { id: "aliases", label: "Aliases" },
+  { id: "zones", label: "Zones" },
+  { id: "nat", label: "NAT" },
+];
+const NAT_KINDS: { kind: ResourceKind; label: string }[] = [
+  { kind: "portForward", label: "Port forward" },
+  { kind: "outbound", label: "Outbound" },
+  { kind: "oneToOne", label: "One-to-one" },
+];
+const TAB_PENDING: Record<Tab, string> = { rules: "", aliases: "alias", zones: "group", nat: "nat" };

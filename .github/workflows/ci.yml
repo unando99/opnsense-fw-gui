@@ -76,6 +76,14 @@ jobs:
       - name: Build installers
         run: npm run tauri build
 
+      - name: Use file names without spaces (Linux package tools split on them)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          find src-tauri/target/release/bundle -type f \( -name '*.rpm' -o -name '*.deb' -o -name '*.AppImage' \) -name '* *' |
+            while read -r f; do mv "$f" "$(dirname "$f")/$(basename "$f" | sed 's/OPNsense Rules/opnsense-rules/; s/ /-/g')"; done
+          find src-tauri/target/release/bundle -type f \( -name '*.rpm' -o -name '*.deb' -o -name '*.AppImage' \)
+
       - uses: actions/upload-artifact@v4
         with:
           name: opnsense-rules-${{ matrix.platform }}
@@ -88,3 +96,37 @@ jobs:
             src-tauri/target/release/bundle/**/*.dmg
           if-no-files-found: error
           retention-days: 14
+
+  release:
+    name: Publish release
+    # Every merge to main becomes a GitHub release, so installers have a stable download link.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Collect installers under stable names
+        shell: bash
+        run: |
+          mkdir -p out
+          find artifacts -type f | while read -r f; do cp "$f" "out/$(basename "$f" | sed 's/ /-/g')"; done
+          # Fixed names let releases/latest/download/<name> always point at the newest build.
+          cp out/*.x86_64.rpm out/opnsense-rules.x86_64.rpm
+          cp out/*_amd64.deb out/opnsense-rules_amd64.deb
+          cp out/*_amd64.AppImage out/opnsense-rules_amd64.AppImage
+          ls -l out
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: 0.1.${{ github.run_number }}
+        run: |
+          gh release create "v$VERSION" out/* \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "OPNsense Rules $VERSION" \
+            --notes "Automatic build of main at ${GITHUB_SHA::7}. Linux: sudo dnf install https://github.com/$GITHUB_REPOSITORY/releases/latest/download/opnsense-rules.x86_64.rpm"

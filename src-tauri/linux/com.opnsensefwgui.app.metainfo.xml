@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.opnsensefwgui.app</id>
+  <name>OPNsense Rules</name>
+  <summary>Manage OPNsense firewall rules</summary>
+  <developer id="com.github.unando99">
+    <name>unando99</name>
+  </developer>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <url type="homepage">https://github.com/unando99/opnsense-fw-gui</url>
+  <description>
+    <p>Desktop app for managing OPNsense firewall rules, zones, aliases and NAT through the OPNsense API, with a zone matrix overview.</p>
+  </description>
+  <launchable type="desktop-id">OPNsense Rules.desktop</launchable>
+  <categories>
+    <category>Network</category>
+    <category>Utility</category>
+  </categories>
+</component>
