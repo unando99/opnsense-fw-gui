@@ -29,7 +29,10 @@ import {
   type StagingContext,
 } from "../staging";
 import { ChevronIcon, CloseIcon, CopyIcon, EditIcon, GripIcon, PlusIcon, RefreshIcon, SearchIcon, TrashIcon, WandIcon } from "./Icons";
-import { applyImport, exportRulesCsv } from "../csvRules";
+import { applyImport, exportRulesCsv, type ImportPlan } from "../csvRules";
+import { applySections, type SectionPlan } from "../bundleImport";
+import { buildExportFiles, exportZip } from "../exportBundle";
+import type { ResourceKind, Row } from "../resources";
 import { ImportWizard } from "./ImportWizard";
 import { ZoneWizard, type ZoneSetupResult } from "./ZoneWizard";
 import { suggestsZoneSetup, zoneCandidates, type SharedRule } from "../zoneSetup";
@@ -63,11 +66,14 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
   const [reviewing, setReviewing] = useState(false);
   const [applying, setApplying] = useState(false);
   const [applyError, setApplyError] = useState<string | null>(null);
-  const [lastApply, setLastApply] = useState<ApplyReport | null>(null);
+  /** `what` replaces the default banner text; `reapply` lists lists to reload after Undo. */
+  const [lastApply, setLastApply] = useState<(ApplyReport & { what?: string; reapply?: ResourceKind[] }) | null>(null);
   const [undoState, setUndoState] = useState<"idle" | "confirm" | "running" | "done">("idle");
   const [drop, setDrop] = useState<DropTarget | null>(null);
   const [dragKey, setDragKey] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
+  const [exportMenu, setExportMenu] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [ruleWizard, setRuleWizard] = useState(false);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => {
     try {
@@ -289,9 +295,49 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
     window.addEventListener("pointerup", up);
   };
 
-  const csvName = () => `${firewall.name.replace(/[^\w.-]+/g, "-")}-rules-${new Date().toISOString().slice(0, 10)}.csv`;
+  const fileStem = (what: string) =>
+    `${firewall.name.replace(/[^\w.-]+/g, "-")}-${what}-${new Date().toISOString().slice(0, 10)}`;
+  const csvName = () => `${fileStem("rules")}.csv`;
+
+  /** Rules plus aliases, zones, interfaces and NAT, as one ZIP of CSVs. */
+  const exportEverything = async () => {
+    if (!working) return;
+    setExportMenu(false);
+    setExporting(true);
+    try {
+      const kinds: ResourceKind[] = ["alias", "group", "portForward", "outbound", "oneToOne"];
+      const results = await Promise.allSettled(kinds.map((k) => api.resourceSearch(firewall.id, k)));
+      const resources: Partial<Record<ResourceKind, Row[]>> = {};
+      const failed: Partial<Record<ResourceKind, string>> = {};
+      results.forEach((r, i) => {
+        if (r.status === "fulfilled") resources[kinds[i]] = r.value;
+        else failed[kinds[i]] = errorMessage(r.reason);
+      });
+      const files = buildExportFiles({
+        firewallName: firewall.name,
+        ruleset: working,
+        pendingChanges: draft?.changes.length ?? 0,
+        resources,
+        failed,
+      });
+      const path = await api.saveBinaryFile(`${fileStem("export")}.zip`, exportZip(files));
+      if (path) {
+        const missing = Object.keys(failed).length;
+        setNotice(
+          `Saved ${files.length - 1} files to ${path}` +
+            (missing ? `. ${missing} section${missing === 1 ? "" : "s"} couldn't be read; see README.txt in the ZIP.` : ""),
+        );
+      }
+    } catch (e) {
+      setNotice(errorMessage(e));
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const exportCsv = async () => {
     if (!working) return;
+    setExportMenu(false);
     const csv = exportRulesCsv(working.rules);
     try {
       const path = await api.saveTextFile(csvName(), csv);
@@ -304,6 +350,66 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
         setNotice(errorMessage(e));
       }
     }
+  };
+
+  /** Saves and applies imported alias/zone/NAT changes, then stages the imported rule changes. */
+  const importChanges = async (plan: ImportPlan | null, sections: SectionPlan[], selected: Set<string>) => {
+    if (!draft || !ruleset) return;
+    const id = firewall.id;
+    const res = await applySections(sections, selected, {
+      configCheckpoint: () => api.configCheckpoint(id),
+      get: (k, uuid) => api.resourceGet(id, k, uuid),
+      search: (k) => api.resourceSearch(id, k),
+      save: (k, uuid, fields) => api.resourceSave(id, k, uuid, fields),
+      remove: (k, uuid) => api.resourceDelete(id, k, uuid),
+      move: (k, uuid, before) => api.resourceMove(id, k, uuid, before),
+      apply: (k) => api.resourceApply(id, k),
+    });
+    let rs = ruleset;
+    if (res.done) {
+      // New aliases and zones change the matrix and the rule sections; keep the rules and draft as they are.
+      try {
+        const fresh = normalizeRuleset(await api.loadRuleset(id));
+        rs = { ...fresh, rules: ruleset.rules };
+        setRuleset(rs);
+        api.networkOptions(id).then(setNetworks, () => undefined);
+      } catch {
+        /* the next reload picks them up */
+      }
+      const touched = new Set(sections.filter((sp) => sp.items.some((i) => selected.has(i.id))).map((sp) => sp.section));
+      setLastApply({
+        backup: res.backup,
+        applied: res.done,
+        reachable: true,
+        what: `Imported ${res.done} alias, zone and NAT change${res.done === 1 ? "" : "s"}.`,
+        reapply: (["alias", "group"] as ResourceKind[]).filter((k) => touched.has(k)),
+      });
+      setUndoState("idle");
+    }
+    let staged = 0;
+    if (plan) {
+      const newZones = sections.find((sp) => sp.section === "group")?.items.filter((i) => i.kind === "add" && selected.has(i.id)).map((i) => i.values?.ifname ?? "") ?? [];
+      const newAliases = sections.find((sp) => sp.section === "alias")?.items.filter((i) => i.kind === "add" && selected.has(i.id)).map((i) => i.values?.name ?? "") ?? [];
+      const importCtx: StagingContext = {
+        ...ctx,
+        groupNames: new Set([...ctx.groupNames, ...rs.groups.map((g) => g.name), ...newZones.filter(Boolean)]),
+        aliases: new Set([...(ctx.aliases ?? []), ...newAliases.filter(Boolean)]),
+      };
+      const before = draft.changes.length;
+      const next = applyImport(draft, plan, selected, importCtx);
+      staged = next.changes.length - before;
+      setDraft(next);
+    }
+    if (res.errors.length) {
+      // Keep the wizard open with what went wrong; anything that worked is already saved.
+      throw new Error(`${res.done} saved, ${res.errors.length} failed: ${res.errors.join(" · ")}`);
+    }
+    setImporting(false);
+    setNotice(
+      [res.done ? `${res.done} alias, zone and NAT changes applied.` : "", staged ? `${staged} rule changes staged; review and apply when ready.` : ""]
+        .filter(Boolean)
+        .join(" ") || "Nothing was changed.",
+    );
   };
 
   const finishZones = async (result: ZoneSetupResult) => {
@@ -384,6 +490,7 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
     setUndoState("running");
     try {
       await api.undoApply(firewall.id, lastApply.backup);
+      for (const k of lastApply.reapply ?? []) await api.resourceApply(firewall.id, k);
       setUndoState("done");
       await load();
     } catch (e) {
@@ -432,7 +539,7 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
             <span>The previous configuration was restored.</span>
           ) : (
             <span>
-              Applied {lastApply.applied} change{lastApply.applied === 1 ? "" : "s"}. The firewall is still reachable.
+              {lastApply.what ?? `Applied ${lastApply.applied} change${lastApply.applied === 1 ? "" : "s"}.`} The firewall is still reachable.
             </span>
           )}
           <span className="spacer" />
@@ -560,9 +667,33 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
               Show matrix
             </button>
           )}
-          <button className="btn small" onClick={exportCsv} disabled={!working} title="Save the rules as a CSV file">
-            Export
-          </button>
+          <span className="menu-wrap">
+            <button
+              className="btn small"
+              onClick={() => setExportMenu((v) => !v)}
+              disabled={!working || exporting}
+              aria-haspopup="menu"
+              aria-expanded={exportMenu}
+              title="Save the rules, or everything they depend on, to files"
+            >
+              {exporting ? "Exporting…" : "Export"} <ChevronIcon />
+            </button>
+            {exportMenu && (
+              <>
+                <span className="menu-backdrop" onClick={() => setExportMenu(false)} />
+                <div className="menu" role="menu">
+                  <button role="menuitem" onClick={exportEverything}>
+                    <b>Everything (.zip)</b>
+                    <span>Rules, automatic rules, aliases, zones, interfaces, NAT and the zone matrix, one CSV each</span>
+                  </button>
+                  <button role="menuitem" onClick={exportCsv}>
+                    <b>Rules only (.csv)</b>
+                    <span>The editable rules, in the format Import reads</span>
+                  </button>
+                </div>
+              </>
+            )}
+          </span>
           <button className="btn small" onClick={() => setImporting(true)} disabled={!draft} title="Compare a CSV with these rules">
             Import
           </button>
@@ -777,13 +908,8 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
           currentCsv={exportRulesCsv(working.rules)}
           interfaceName={(v) => ctx.interfaceLabels?.get(v) ?? v}
           onCancel={() => setImporting(false)}
-          onStage={(plan, selected) => {
-            const before = draft.changes.length;
-            const next = applyImport(draft, plan, selected, ctx);
-            setDraft(next);
-            setImporting(false);
-            setNotice(`${next.changes.length - before} changes staged from the CSV. Review and apply when ready.`);
-          }}
+          loadSection={(kind) => api.resourceSearch(firewall.id, kind)}
+          onStage={importChanges}
         />
       )}
       {reviewing && draft && (

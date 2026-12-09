@@ -80,6 +80,11 @@ function text(v: unknown): string {
   return String(v);
 }
 
+/** Stored value of a row field as text (option ids rather than their labels). */
+export function rawValue(row: Row, key: string): string {
+  return text(dig(row, key));
+}
+
 /** Display value of a row field: OPNsense adds `%field` with labels for option fields. */
 export function cell(row: Row, key: string): string {
   const shown = text(dig(row, `%${key}`));

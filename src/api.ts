@@ -64,7 +64,11 @@ type ResourceKind = import("./resources").ResourceKind;
 export const api = {
   saveTextFile: (defaultName: string, contents: string) =>
     invoke<string | null>("save_text_file", { defaultName, contents }),
-  openTextFile: () => invoke<{ name: string; contents: string } | null>("open_text_file"),
+  /** Tauri arguments travel as JSON, so the bytes go as a plain number array. */
+  saveBinaryFile: (defaultName: string, contents: Uint8Array) =>
+    invoke<string | null>("save_binary_file", { defaultName, contents: Array.from(contents) }),
+  /** `bytes` is set (and `contents` empty) when the file is a ZIP. */
+  openTextFile: () => invoke<{ name: string; contents: string; bytes?: number[] | null } | null>("open_text_file"),
   resourceSearch: (id: string, resource: ResourceKind) =>
     invoke<Record<string, unknown>[]>("resource_search", { id, resource }),
   resourceGet: (id: string, resource: ResourceKind, uuid: string | null) =>
