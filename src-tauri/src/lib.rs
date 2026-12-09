@@ -314,6 +314,7 @@ pub fn run() {
             backup_delete,
             backup_restore,
             files::save_text_file,
+            files::save_binary_file,
             files::open_text_file,
             release::latest_release
         ])

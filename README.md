@@ -13,7 +13,7 @@ A cross-platform desktop app (macOS, Windows, Linux) for managing OPNsense firew
 - **Safe apply**: changes are staged and shown in the matrix first. Review warns if a change would cut this app off from the firewall, a config backup is taken before applying, and Undo restores it.
 - **Aliases, zones (interface groups) and NAT** (port forward, outbound, one-to-one).
 - **Zone setup wizard**: turns per-VLAN interfaces into zones and merges the rules they share, without changing what's allowed.
-- **CSV export and import**: export your rules (for example to have an LLM review them), then import a corrected file and confirm each change before it's staged.
+- **Export and import**: export just the rules as CSV, or everything they depend on (rules, automatic rules, aliases, zones, interfaces, port forwards, outbound and one-to-one NAT, and the zone matrix) as a ZIP with one CSV per section, for example to have an LLM review the whole policy. Import a corrected rules CSV (or the ZIP) and confirm each change before it's staged.
 - **New rule wizard**: build a rule step by step (action, from, to, traffic), with a tooltip on every option.
 - **Policy routing and schedules**: send a rule's traffic through a chosen gateway (for example a VPN), or only apply it during a schedule.
 - **Config backups**: browse the firewall's configuration history, see what each save changed, download a copy, or restore an earlier version.

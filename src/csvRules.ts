@@ -31,7 +31,7 @@ const ALLOWED: Record<string, string[]> = {
 
 /* ---------- CSV text ---------- */
 
-function quote(v: string): string {
+export function quote(v: string): string {
   return /[",\r\n]/.test(v) || /^\s|\s$/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
 }
 
@@ -70,7 +70,7 @@ export function parseCsv(text: string): string[][] {
   return rows.filter((r) => r.some((f) => f.trim() !== ""));
 }
 
-const endpointNames = (r: Rule, side: "source" | "destination") => {
+export const endpointNames = (r: Rule, side: "source" | "destination") => {
   const ep = r[side];
   const names = ep.labels.join(" ");
   return (ep.not ? "not " : "") + (names || "any") + (ep.port ? ` port ${ep.port}` : "");

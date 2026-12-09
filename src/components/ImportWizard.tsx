@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, errorMessage } from "../api";
 import { planImport, type ImportItem, type ImportPlan } from "../csvRules";
+import { rulesCsvFromZip } from "../exportBundle";
 import type { Rule } from "../rules";
 import { useDraggable } from "./useDraggable";
 import { CloseIcon } from "./Icons";
@@ -48,8 +49,8 @@ export function ImportWizard({ rules, currentCsv, interfaceName, onCancel, onSta
     try {
       const f = await api.openTextFile();
       if (!f) return;
-      setText(f.contents);
-      setFileName(f.name);
+      setText(f.bytes ? await rulesCsvFromZip(new Uint8Array(f.bytes)) : f.contents);
+      setFileName(f.bytes ? `${f.name} › rules.csv` : f.name);
       setError(null);
     } catch (e) {
       setError(errorMessage(e));
@@ -112,12 +113,12 @@ export function ImportWizard({ rules, currentCsv, interfaceName, onCancel, onSta
         {step === "source" && (
           <div className="wizard-body">
             <p>
-              Load a CSV in the same format as <b>Export</b>. Rows are matched to your rules by their <code>uuid</code>; a
+              Load a rules CSV in the same format as <b>Export</b>, or the export ZIP itself (its rules.csv is used). Rows are matched to your rules by their <code>uuid</code>; a
               row with a blank uuid becomes a new rule. Nothing changes on the firewall until you apply.
             </p>
             <div className="wizard-actions-row">
               <button className="btn" onClick={pickFile}>
-                Choose CSV file…
+                Choose CSV or ZIP…
               </button>
               <button className="btn" onClick={copyCurrent}>
                 {copied ? "Copied current rules" : "Copy current rules as CSV"}

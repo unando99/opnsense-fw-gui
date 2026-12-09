@@ -210,3 +210,32 @@ const PRIVATE = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10
 /** True when every entry is a private or link-local range, i.e. never the internet. */
 export const allPrivate = (list: Resolved) =>
   list.complete && list.cidrs.length > 0 && list.cidrs.every((c) => PRIVATE.some((p) => contains(p, c)));
+
+/** Writes a network back as text, e.g. `10.0.20.0/24` or `fd00::/64`; single hosts drop the prefix length. */
+export function formatCidr(c: Cidr): string {
+  let addr: string;
+  if (!c.v6) {
+    addr = [24n, 16n, 8n, 0n].map((s) => String((c.net >> s) & 0xffn)).join(".");
+  } else {
+    const groups = Array.from({ length: 8 }, (_, i) => Number((c.net >> BigInt((7 - i) * 16)) & 0xffffn));
+    // Collapse the longest run of two or more zero groups to "::".
+    let best = -1;
+    let bestLen = 1;
+    for (let i = 0; i < 8; ) {
+      if (groups[i] !== 0) {
+        i++;
+        continue;
+      }
+      let j = i;
+      while (j < 8 && groups[j] === 0) j++;
+      if (j - i > bestLen) {
+        best = i;
+        bestLen = j - i;
+      }
+      i = j;
+    }
+    const hex = groups.map((g) => g.toString(16));
+    addr = best < 0 ? hex.join(":") : `${hex.slice(0, best).join(":")}::${hex.slice(best + bestLen).join(":")}`;
+  }
+  return c.bits === (c.v6 ? 128 : 32) ? addr : `${addr}/${c.bits}`;
+}

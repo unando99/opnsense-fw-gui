@@ -30,6 +30,8 @@ import {
 } from "../staging";
 import { ChevronIcon, CloseIcon, CopyIcon, EditIcon, GripIcon, PlusIcon, RefreshIcon, SearchIcon, TrashIcon, WandIcon } from "./Icons";
 import { applyImport, exportRulesCsv } from "../csvRules";
+import { buildExportFiles, exportZip } from "../exportBundle";
+import type { ResourceKind, Row } from "../resources";
 import { ImportWizard } from "./ImportWizard";
 import { ZoneWizard, type ZoneSetupResult } from "./ZoneWizard";
 import { suggestsZoneSetup, zoneCandidates, type SharedRule } from "../zoneSetup";
@@ -68,6 +70,8 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
   const [drop, setDrop] = useState<DropTarget | null>(null);
   const [dragKey, setDragKey] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
+  const [exportMenu, setExportMenu] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [ruleWizard, setRuleWizard] = useState(false);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => {
     try {
@@ -289,9 +293,49 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
     window.addEventListener("pointerup", up);
   };
 
-  const csvName = () => `${firewall.name.replace(/[^\w.-]+/g, "-")}-rules-${new Date().toISOString().slice(0, 10)}.csv`;
+  const fileStem = (what: string) =>
+    `${firewall.name.replace(/[^\w.-]+/g, "-")}-${what}-${new Date().toISOString().slice(0, 10)}`;
+  const csvName = () => `${fileStem("rules")}.csv`;
+
+  /** Rules plus aliases, zones, interfaces and NAT, as one ZIP of CSVs. */
+  const exportEverything = async () => {
+    if (!working) return;
+    setExportMenu(false);
+    setExporting(true);
+    try {
+      const kinds: ResourceKind[] = ["alias", "group", "portForward", "outbound", "oneToOne"];
+      const results = await Promise.allSettled(kinds.map((k) => api.resourceSearch(firewall.id, k)));
+      const resources: Partial<Record<ResourceKind, Row[]>> = {};
+      const failed: Partial<Record<ResourceKind, string>> = {};
+      results.forEach((r, i) => {
+        if (r.status === "fulfilled") resources[kinds[i]] = r.value;
+        else failed[kinds[i]] = errorMessage(r.reason);
+      });
+      const files = buildExportFiles({
+        firewallName: firewall.name,
+        ruleset: working,
+        pendingChanges: draft?.changes.length ?? 0,
+        resources,
+        failed,
+      });
+      const path = await api.saveBinaryFile(`${fileStem("export")}.zip`, exportZip(files));
+      if (path) {
+        const missing = Object.keys(failed).length;
+        setNotice(
+          `Saved ${files.length - 1} files to ${path}` +
+            (missing ? `. ${missing} section${missing === 1 ? "" : "s"} couldn't be read; see README.txt in the ZIP.` : ""),
+        );
+      }
+    } catch (e) {
+      setNotice(errorMessage(e));
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const exportCsv = async () => {
     if (!working) return;
+    setExportMenu(false);
     const csv = exportRulesCsv(working.rules);
     try {
       const path = await api.saveTextFile(csvName(), csv);
@@ -560,9 +604,33 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
               Show matrix
             </button>
           )}
-          <button className="btn small" onClick={exportCsv} disabled={!working} title="Save the rules as a CSV file">
-            Export
-          </button>
+          <span className="menu-wrap">
+            <button
+              className="btn small"
+              onClick={() => setExportMenu((v) => !v)}
+              disabled={!working || exporting}
+              aria-haspopup="menu"
+              aria-expanded={exportMenu}
+              title="Save the rules, or everything they depend on, to files"
+            >
+              {exporting ? "Exporting…" : "Export"} <ChevronIcon />
+            </button>
+            {exportMenu && (
+              <>
+                <span className="menu-backdrop" onClick={() => setExportMenu(false)} />
+                <div className="menu" role="menu">
+                  <button role="menuitem" onClick={exportEverything}>
+                    <b>Everything (.zip)</b>
+                    <span>Rules, automatic rules, aliases, zones, interfaces, NAT and the zone matrix, one CSV each</span>
+                  </button>
+                  <button role="menuitem" onClick={exportCsv}>
+                    <b>Rules only (.csv)</b>
+                    <span>The editable rules, in the format Import reads</span>
+                  </button>
+                </div>
+              </>
+            )}
+          </span>
           <button className="btn small" onClick={() => setImporting(true)} disabled={!draft} title="Compare a CSV with these rules">
             Import
           </button>
