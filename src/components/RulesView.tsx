@@ -29,7 +29,8 @@ import {
   type StagingContext,
 } from "../staging";
 import { ChevronIcon, CloseIcon, CopyIcon, EditIcon, GripIcon, PlusIcon, RefreshIcon, SearchIcon, TrashIcon, WandIcon } from "./Icons";
-import { applyImport, exportRulesCsv } from "../csvRules";
+import { applyImport, exportRulesCsv, type ImportPlan } from "../csvRules";
+import { applySections, type SectionPlan } from "../bundleImport";
 import { buildExportFiles, exportZip } from "../exportBundle";
 import type { ResourceKind, Row } from "../resources";
 import { ImportWizard } from "./ImportWizard";
@@ -65,7 +66,8 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
   const [reviewing, setReviewing] = useState(false);
   const [applying, setApplying] = useState(false);
   const [applyError, setApplyError] = useState<string | null>(null);
-  const [lastApply, setLastApply] = useState<ApplyReport | null>(null);
+  /** `what` replaces the default banner text; `reapply` lists lists to reload after Undo. */
+  const [lastApply, setLastApply] = useState<(ApplyReport & { what?: string; reapply?: ResourceKind[] }) | null>(null);
   const [undoState, setUndoState] = useState<"idle" | "confirm" | "running" | "done">("idle");
   const [drop, setDrop] = useState<DropTarget | null>(null);
   const [dragKey, setDragKey] = useState<string | null>(null);
@@ -350,6 +352,66 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
     }
   };
 
+  /** Saves and applies imported alias/zone/NAT changes, then stages the imported rule changes. */
+  const importChanges = async (plan: ImportPlan | null, sections: SectionPlan[], selected: Set<string>) => {
+    if (!draft || !ruleset) return;
+    const id = firewall.id;
+    const res = await applySections(sections, selected, {
+      configCheckpoint: () => api.configCheckpoint(id),
+      get: (k, uuid) => api.resourceGet(id, k, uuid),
+      search: (k) => api.resourceSearch(id, k),
+      save: (k, uuid, fields) => api.resourceSave(id, k, uuid, fields),
+      remove: (k, uuid) => api.resourceDelete(id, k, uuid),
+      move: (k, uuid, before) => api.resourceMove(id, k, uuid, before),
+      apply: (k) => api.resourceApply(id, k),
+    });
+    let rs = ruleset;
+    if (res.done) {
+      // New aliases and zones change the matrix and the rule sections; keep the rules and draft as they are.
+      try {
+        const fresh = normalizeRuleset(await api.loadRuleset(id));
+        rs = { ...fresh, rules: ruleset.rules };
+        setRuleset(rs);
+        api.networkOptions(id).then(setNetworks, () => undefined);
+      } catch {
+        /* the next reload picks them up */
+      }
+      const touched = new Set(sections.filter((sp) => sp.items.some((i) => selected.has(i.id))).map((sp) => sp.section));
+      setLastApply({
+        backup: res.backup,
+        applied: res.done,
+        reachable: true,
+        what: `Imported ${res.done} alias, zone and NAT change${res.done === 1 ? "" : "s"}.`,
+        reapply: (["alias", "group"] as ResourceKind[]).filter((k) => touched.has(k)),
+      });
+      setUndoState("idle");
+    }
+    let staged = 0;
+    if (plan) {
+      const newZones = sections.find((sp) => sp.section === "group")?.items.filter((i) => i.kind === "add" && selected.has(i.id)).map((i) => i.values?.ifname ?? "") ?? [];
+      const newAliases = sections.find((sp) => sp.section === "alias")?.items.filter((i) => i.kind === "add" && selected.has(i.id)).map((i) => i.values?.name ?? "") ?? [];
+      const importCtx: StagingContext = {
+        ...ctx,
+        groupNames: new Set([...ctx.groupNames, ...rs.groups.map((g) => g.name), ...newZones.filter(Boolean)]),
+        aliases: new Set([...(ctx.aliases ?? []), ...newAliases.filter(Boolean)]),
+      };
+      const before = draft.changes.length;
+      const next = applyImport(draft, plan, selected, importCtx);
+      staged = next.changes.length - before;
+      setDraft(next);
+    }
+    if (res.errors.length) {
+      // Keep the wizard open with what went wrong; anything that worked is already saved.
+      throw new Error(`${res.done} saved, ${res.errors.length} failed: ${res.errors.join(" · ")}`);
+    }
+    setImporting(false);
+    setNotice(
+      [res.done ? `${res.done} alias, zone and NAT changes applied.` : "", staged ? `${staged} rule changes staged; review and apply when ready.` : ""]
+        .filter(Boolean)
+        .join(" ") || "Nothing was changed.",
+    );
+  };
+
   const finishZones = async (result: ZoneSetupResult) => {
     setZoneBusy(true);
     setZoneError(null);
@@ -428,6 +490,7 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
     setUndoState("running");
     try {
       await api.undoApply(firewall.id, lastApply.backup);
+      for (const k of lastApply.reapply ?? []) await api.resourceApply(firewall.id, k);
       setUndoState("done");
       await load();
     } catch (e) {
@@ -476,7 +539,7 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
             <span>The previous configuration was restored.</span>
           ) : (
             <span>
-              Applied {lastApply.applied} change{lastApply.applied === 1 ? "" : "s"}. The firewall is still reachable.
+              {lastApply.what ?? `Applied ${lastApply.applied} change${lastApply.applied === 1 ? "" : "s"}.`} The firewall is still reachable.
             </span>
           )}
           <span className="spacer" />
@@ -845,13 +908,8 @@ export function RulesView({ firewall }: { firewall: Firewall }) {
           currentCsv={exportRulesCsv(working.rules)}
           interfaceName={(v) => ctx.interfaceLabels?.get(v) ?? v}
           onCancel={() => setImporting(false)}
-          onStage={(plan, selected) => {
-            const before = draft.changes.length;
-            const next = applyImport(draft, plan, selected, ctx);
-            setDraft(next);
-            setImporting(false);
-            setNotice(`${next.changes.length - before} changes staged from the CSV. Review and apply when ready.`);
-          }}
+          loadSection={(kind) => api.resourceSearch(firewall.id, kind)}
+          onStage={importChanges}
         />
       )}
       {reviewing && draft && (

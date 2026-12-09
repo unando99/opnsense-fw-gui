@@ -597,3 +597,6 @@ td.self { background: repeating-linear-gradient(135deg, var(--hover) 0 4px, tran
 }
 .menu button:hover, .menu button:focus-visible { background: var(--hover); outline: none; }
 .menu button span { color: var(--muted); }
+.import-group { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.import-group h4 { margin: 0; font-size: 13px; }
+.import-group h4 .muted { font-weight: 400; margin-left: 6px; }

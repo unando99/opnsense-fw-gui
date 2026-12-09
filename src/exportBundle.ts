@@ -1,15 +1,15 @@
 /**
  * "Export everything": the rules plus the aliases, zones, interfaces and NAT
- * they depend on, as one ZIP of CSV files. Only rules.csv is read back by
- * Import; the rest is there so the whole policy can be reviewed in one place
- * (in a spreadsheet, a diff tool or an LLM).
+ * they depend on, as one ZIP of CSV files, so the whole policy can be reviewed
+ * in one place (in a spreadsheet, a diff tool or an LLM). Import reads the
+ * rules, aliases, zones and NAT files back (see bundleImport.ts).
  */
 import { endpointNames, exportRulesCsv, quote } from "./csvRules";
 import { buildMatrix, cellKey, FIREWALL_ZONE, type Zone } from "./matrix";
 import { aliasResolver, formatCidr, interfaceSubnets, type Cidr } from "./netaddr";
 import { cell, RESOURCES, rawValue, rowEnabled, type ResourceKind, type Row } from "./resources";
 import type { Rule, Ruleset } from "./rules";
-import { createZip, readZip } from "./zip";
+import { createZip } from "./zip";
 
 export interface ExportFile {
   name: string;
@@ -30,7 +30,7 @@ export interface ExportInput {
 }
 
 /** File name and contents for each NAT/alias/zone section. */
-const RESOURCE_FILES: { kind: ResourceKind; file: string; what: string }[] = [
+export const RESOURCE_FILES: { kind: ResourceKind; file: string; what: string }[] = [
   { kind: "alias", file: "aliases.csv", what: "Aliases: named host, network and port lists used by rules and NAT" },
   { kind: "group", file: "zones.csv", what: "Zones (OPNsense interface groups) and the interfaces in each" },
   { kind: "portForward", file: "nat-port-forward.csv", what: "Port forwards (destination NAT), in evaluation order" },
@@ -39,9 +39,9 @@ const RESOURCE_FILES: { kind: ResourceKind; file: string; what: string }[] = [
 ];
 
 /** Fields whose values are interface ids, which get an extra `_names` column. */
-const INTERFACE_FIELDS = new Set(["interface", "members"]);
+export const INTERFACE_FIELDS = new Set(["interface", "members"]);
 /** Fields that hold category uuids; their labels are more useful. */
-const LABEL_FIELDS = new Set(["categories", "category"]);
+export const LABEL_FIELDS = new Set(["categories", "category"]);
 
 const csvLine = (values: string[]) => values.map((v) => quote(v)).join(",");
 const csv = (header: string[], rows: string[][]) => [header, ...rows].map(csvLine).join("\r\n") + "\r\n";
@@ -59,10 +59,22 @@ interface Extra {
   value: (row: Row) => string;
 }
 
+/** The stored value of a field as written to the export (and compared on import). */
+export function exportValue(kind: ResourceKind, row: Row, key: string): string {
+  const f = RESOURCES[kind].fields.find((x) => x.key === key);
+  const v = LABEL_FIELDS.has(key) ? cell(row, key) : rawValue(row, key);
+  if (f?.kind === "lines") return v.split(/\r?\n|,/).map((s) => s.trim()).filter(Boolean).join(", ");
+  if (INTERFACE_FIELDS.has(key)) return v.split(",").map((s) => s.trim()).filter(Boolean).join(",");
+  return v;
+}
+
+/** Field columns of a resource's CSV, without the toggle (written as `enabled`). */
+export const exportFields = (kind: ResourceKind) => RESOURCES[kind].fields.filter((f) => f.key !== RESOURCES[kind].toggle?.key);
+
 /** One CSV per resource: uuid, enabled, then each editable field with its stored value. */
 export function resourceCsv(kind: ResourceKind, rows: Row[], ifLabels: Map<string, string>, extras: Extra[] = []): string {
   const cfg = RESOURCES[kind];
-  const fields = cfg.fields.filter((f) => f.key !== cfg.toggle?.key);
+  const fields = exportFields(kind);
   const header = [
     ...(cfg.movable ? ["position"] : []),
     "uuid",
@@ -76,11 +88,9 @@ export function resourceCsv(kind: ResourceKind, rows: Row[], ifLabels: Map<strin
     String(row.uuid ?? ""),
     ...(cfg.toggle ? [rowEnabled(cfg, row) ? "1" : "0"] : []),
     ...fields.flatMap((f) => {
-      const v = LABEL_FIELDS.has(f.key) ? cell(row, f.key) : rawValue(row, f.key);
-      const flat = f.kind === "lines" ? v.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).join(", ") : v;
-      if (!INTERFACE_FIELDS.has(f.key)) return [flat];
-      const ids = flat.split(",").map((s) => s.trim()).filter(Boolean);
-      return [ids.join(","), ids.map(ifName).join(", ")];
+      const v = exportValue(kind, row, f.key);
+      if (!INTERFACE_FIELDS.has(f.key)) return [v];
+      return [v, v.split(",").filter(Boolean).map(ifName).join(", ")];
     }),
     ...extras.map((e) => e.value(row)),
   ]);
@@ -170,9 +180,11 @@ function readme(input: ExportInput, files: { file: string; what: string }[], whe
     "     quick rule wins; traffic no rule passes is blocked.",
     "  3. Outbound NAT and one-to-one NAT rewrite the source of traffic leaving an interface.",
     "",
-    "Only rules.csv can be read back with Import (the ZIP itself also works); the other",
-    "files are for reference. Columns ending in _names are readable labels and are",
-    "ignored on import.",
+    "Import reads this ZIP back: rules, aliases, zones and NAT are compared with the",
+    "firewall and every difference is listed for you to confirm. Rows are matched by",
+    "uuid (aliases and zones also by name); a blank uuid adds a new item. Columns ending",
+    "in _names, automatic-rules.csv, interfaces.csv, zone-matrix.csv, the categories",
+    "columns and the aliases' resolves_to/used_by_rules columns are for reading only.",
   );
   return lines.join("\r\n") + "\r\n";
 }
@@ -183,7 +195,7 @@ export function buildExportFiles(input: ExportInput): ExportFile[] {
   const ifLabels = interfaceLabels(rs);
   const subnets = interfaceSubnets(rs.interfaceInfo ?? []);
   const out: { file: string; what: string; contents: string }[] = [
-    { file: "rules.csv", what: "Firewall rules you can edit, in evaluation order (importable)", contents: exportRulesCsv(rs.rules) },
+    { file: "rules.csv", what: "Firewall rules you can edit, in evaluation order", contents: exportRulesCsv(rs.rules) },
     { file: "automatic-rules.csv", what: "Rules OPNsense adds itself (read-only, but they still match traffic)", contents: automaticRulesCsv(rs.rules) },
     { file: "zone-matrix.csv", what: "What each zone may reach, as summarised by the zone matrix", contents: matrixCsv(rs) },
     { file: "interfaces.csv", what: "Interfaces, their networks and the zones they belong to", contents: interfacesCsv(rs) },
@@ -241,10 +253,3 @@ export function exportZip(files: ExportFile[], when = new Date()): Uint8Array {
   );
 }
 
-/** Pulls rules.csv out of an export ZIP, for Import. */
-export async function rulesCsvFromZip(data: Uint8Array): Promise<string> {
-  const entries = await readZip(data);
-  const hit = entries.find((e) => e.name.split("/").pop()?.toLowerCase() === "rules.csv");
-  if (!hit) throw new Error("That ZIP has no rules.csv. Pick a ZIP made with Export, or the rules CSV itself.");
-  return new TextDecoder().decode(hit.data);
-}

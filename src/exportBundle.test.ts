@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { exportRulesCsv, parseCsv, planImport } from "./csvRules";
-import { buildExportFiles, exportZip, rulesCsvFromZip } from "./exportBundle";
+import { buildExportFiles, exportZip } from "./exportBundle";
+import { applySections, orderMoves, planSection, readExportZip, type SectionApi } from "./bundleImport";
+import type { ResourceKind, Row } from "./resources";
 import { formatCidr, parseCidr } from "./netaddr";
 import { normalizeRuleset } from "./rules";
 import { crc32, createZip, readZip } from "./zip";
@@ -138,8 +140,12 @@ describe("export bundle", () => {
 
   it("round-trips through the ZIP into Import", async () => {
     const zip = exportZip(files());
-    const csv = await rulesCsvFromZip(zip);
-    expect(planImport(csv, rs.rules).items).toEqual([]);
+    const bundle = await readExportZip(zip);
+    expect(planImport(bundle.rules!, rs.rules).items).toEqual([]);
+    expect(Object.keys(bundle.sections).sort()).toEqual(["alias", "group", "outbound", "portForward"]);
+    expect(planSection("alias", bundle.sections.alias!, aliasRows).items).toEqual([]);
+    expect(planSection("group", bundle.sections.group!, groupRows).items).toEqual([]);
+    expect(planSection("portForward", bundle.sections.portForward!, forwardRows).items).toEqual([]);
   });
 });
 
@@ -190,3 +196,103 @@ describe("formatCidr", () => {
     expect(formatCidr(parseCidr("2001:db8::1")!)).toBe("2001:db8::1");
   });
 });
+
+describe("importing aliases, zones and NAT", () => {
+  const fileOf = (name: string) => files().find((f) => f.name === name)!.contents;
+  const edit = (csv: string, fn: (rows: string[][]) => string[][]) => {
+    const t = parseCsv(csv);
+    return fn(t)
+      .map((r) => r.map((v) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v)).join(","))
+      .join("\n");
+  };
+
+  it("finds changed, new and missing aliases, matching by name when the uuid is blank", () => {
+    const csv = edit(fileOf("aliases.csv"), (t) => {
+      const h = t[0];
+      const lan = t[1].slice();
+      lan[h.indexOf("content")] = "192.168.1.0/24, 10.20.0.0/16";
+      const byName = h.map((c) => ({ name: "NAS", type: "host", content: "nas.lan", enabled: "1" })[c] ?? "");
+      const added = h.map((c) => ({ name: "PRINTERS", type: "host", content: "192.168.1.50, 192.168.1.51", enabled: "1" })[c] ?? "");
+      return [h, lan, byName, added];
+    });
+    const plan = planSection("alias", csv, aliasRows);
+    const byKind = (k: string) => plan.items.filter((i) => i.kind === k);
+    expect(plan.errors).toEqual([]);
+    expect(byKind("update").map((i) => i.uuid)).toEqual([U(10), U(11)]);
+    expect(byKind("update")[0].diffs).toEqual([{ field: "content", from: "192.168.1.0/24, 10.10.0.0/16", to: "192.168.1.0/24, 10.20.0.0/16" }]);
+    expect(byKind("update")[1].diffs.map((d) => d.field)).toEqual(["enabled"]);
+    expect(byKind("add")).toHaveLength(1);
+    expect(byKind("delete")).toEqual([]);
+  });
+
+  it("offers deletes unticked and reorders NAT", () => {
+    const second = { ...forwardRows[0], uuid: U(31), descr: "Mail" };
+    const csv = edit(resourceFile("portForward", [forwardRows[0], second]), (t) => [t[0], t[2]]);
+    const plan = planSection("portForward", csv, [forwardRows[0], second]);
+    const del = plan.items.find((i) => i.kind === "delete")!;
+    expect(del.uuid).toBe(U(30));
+    expect(del.defaultOn).toBe(false);
+    expect(plan.items.some((i) => i.kind === "order")).toBe(false);
+
+    const swapped = edit(resourceFile("portForward", [forwardRows[0], second]), (t) => [t[0], t[2], t[1]]);
+    expect(planSection("portForward", swapped, [forwardRows[0], second]).items.map((i) => i.kind)).toEqual(["order"]);
+  });
+
+  it("works out moves that reach the file's order", () => {
+    const run = (current: string[], desired: string[]) => {
+      const list = [...current];
+      const moves = orderMoves(current, desired);
+      for (const m of moves) {
+        list.splice(list.indexOf(m.uuid), 1);
+        list.splice(list.indexOf(m.before), 0, m.uuid);
+      }
+      return { list, moves: moves.length };
+    };
+    expect(run(["a", "b", "c", "d"], ["a", "b", "c", "d"])).toEqual({ list: ["a", "b", "c", "d"], moves: 0 });
+    expect(run(["a", "b", "c"], ["c", "a", "b"])).toEqual({ list: ["c", "a", "b"], moves: 1 });
+    expect(run(["a", "b", "c", "d"], ["d", "c", "b", "a"]).list).toEqual(["d", "c", "b", "a"]);
+    // Items missing from the file (unticked deletes) stay where they are.
+    expect(run(["a", "x", "b"], ["b", "a"]).list).toEqual(["b", "a", "x"]);
+  });
+
+  it("saves through the API in dependency order with a backup first", async () => {
+    const calls: string[] = [];
+    const saved: Record<string, Row> = {};
+    const io: SectionApi = {
+      configCheckpoint: async () => (calls.push("backup"), "config-1.xml"),
+      get: async (k, uuid) => (k === "portForward" && uuid ? { ...forwardRows[0] } : uuid ? { ...aliasRows[0] } : { type: { host: { value: "Host(s)", selected: 1 } } }),
+      search: async () => [],
+      save: async (k: ResourceKind, uuid, fields) => {
+        calls.push(`save ${k} ${uuid ?? "new"}`);
+        saved[`${k}:${uuid ?? "new"}`] = fields;
+        return uuid ?? "new-uuid";
+      },
+      remove: async (k, uuid) => void calls.push(`delete ${k} ${uuid}`),
+      move: async () => void calls.push("move"),
+      apply: async (k) => void calls.push(`apply ${k}`),
+    };
+    const pfCsv = edit(fileOf("nat-port-forward.csv"), (t) => {
+      const r = t[1].slice();
+      r[t[0].indexOf("enabled")] = "0";
+      return [t[0], r];
+    });
+    const aliasCsv = edit(fileOf("aliases.csv"), (t) => {
+      const h = t[0];
+      const added = h.map((c) => ({ name: "PRINTERS", type: "host", content: "192.168.1.50, 192.168.1.51", enabled: "1" })[c] ?? "");
+      return [h, t[1], t[2], added];
+    });
+    const plans = [planSection("portForward", pfCsv, forwardRows), planSection("alias", aliasCsv, aliasRows)];
+    const selected = new Set(plans.flatMap((p) => p.items.filter((i) => i.defaultOn).map((i) => i.id)));
+    const res = await applySections(plans, selected, io);
+    expect(res).toEqual({ backup: "config-1.xml", done: 2, errors: [] });
+    expect(calls).toEqual(["backup", "save alias new", "apply alias", `save portForward ${U(30)}`, "apply portForward"]);
+    expect(saved["alias:new"]).toMatchObject({ name: "PRINTERS", type: "host", content: "192.168.1.50\n192.168.1.51", enabled: "1" });
+    expect(saved[`portForward:${U(30)}`]).toMatchObject({ disabled: "1", target: "192.168.1.20" });
+  });
+});
+
+function resourceFile(kind: ResourceKind, rows: Row[]) {
+  return buildExportFiles({ firewallName: "x", ruleset: rs, pendingChanges: 0, resources: { [kind]: rows }, failed: {} }).find(
+    (f) => f.name === "nat-port-forward.csv",
+  )!.contents;
+}
